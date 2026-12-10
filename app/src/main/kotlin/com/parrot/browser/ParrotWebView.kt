@@ -1,0 +1,248 @@
+package com.parrot.browser
+
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Environment
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ParrotWebViewHost(
+    modifier: Modifier = Modifier,
+    tab: BrowserTab,
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
+    onExitFullscreen: () -> Unit
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            viewModel.webViews.getOrPut(tab.id) {
+                createConfiguredWebView(
+                    context = context,
+                    tab = tab,
+                    state = state,
+                    viewModel = viewModel,
+                    onEnterFullscreen = onEnterFullscreen,
+                    onExitFullscreen = onExitFullscreen
+                ).also { wv ->
+                    wv.loadUrl(tab.url)
+                }
+            }
+        },
+        update = { container ->
+            // Ensure active tab's WebView is attached and visible
+            val target = viewModel.webViews[tab.id]
+            if (target != null && container != target) {
+                // Handled by keying AndroidView on tab.id in caller
+            }
+        }
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+fun createConfiguredWebView(
+    context: Context,
+    tab: BrowserTab,
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
+    onExitFullscreen: () -> Unit
+): WebView {
+    return WebView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+
+        // Hardware acceleration for smooth 60fps YouTube & WebGL
+        setLayerType(
+            if (state.youtubeHwAccel) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_SOFTWARE,
+            null
+        )
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(!tab.isIncognito)
+        cookieManager.setAcceptThirdPartyCookies(this, !tab.isIncognito)
+
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = !tab.isIncognito
+            databaseEnabled = !tab.isIncognito
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = true
+            allowContentAccess = true
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            cacheMode = if (tab.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+            userAgentString = if (tab.isDesktop) {
+                UserAgentProfile.EDGE_DESKTOP.ua
+            } else {
+                state.uaProfile.ua
+            }
+        }
+
+        setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val lowerUrl = url.lowercase()
+            if (lowerUrl.endsWith(".crx") || lowerUrl.endsWith(".zip") ||
+                mimetype == "application/x-chrome-extension"
+            ) {
+                viewModel.installExtensionFromUrl(url)
+            } else {
+                runCatching {
+                    val req = DownloadManager.Request(Uri.parse(url)).apply {
+                        setMimeType(mimetype)
+                        addRequestHeader("User-Agent", userAgent)
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        val fileName = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "descarga"
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                    val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(req)
+                }
+            }
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString() ?: return null
+                if (viewModel.uiState.value.adblockEnabled && RustCore.shouldBlockUrl(reqUrl)) {
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val u = request?.url?.toString() ?: return false
+                if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:")) {
+                    return false
+                }
+                return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                val u = url ?: return
+                viewModel.updateTabProgress(
+                    tabId = tab.id,
+                    url = u,
+                    isLoading = true,
+                    canGoBack = view?.canGoBack() ?: false,
+                    canGoForward = view?.canGoForward() ?: false
+                )
+                injectExtensions(view, viewModel, u, "document_start")
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val u = url ?: return
+                val pageTitle = view?.title ?: u
+                viewModel.updateTabProgress(
+                    tabId = tab.id,
+                    url = u,
+                    title = pageTitle,
+                    progress = 100,
+                    isLoading = false,
+                    canGoBack = view?.canGoBack() ?: false,
+                    canGoForward = view?.canGoForward() ?: false
+                )
+                viewModel.recordHistory(pageTitle, u, tab.isIncognito)
+                viewModel.refreshAccountStatus()
+                injectExtensions(view, viewModel, u, "document_idle")
+            }
+        }
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                viewModel.updateTabProgress(
+                    tabId = tab.id,
+                    progress = newProgress,
+                    isLoading = newProgress < 100
+                )
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank()) {
+                    viewModel.updateTabProgress(tabId = tab.id, title = title)
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null && callback != null) {
+                    onEnterFullscreen(view, callback)
+                }
+            }
+
+            override fun onHideCustomView() {
+                onExitFullscreen()
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                // Handle OAuth popups (Google / Microsoft Sign-In) cleanly
+                val result = view?.hitTestResult
+                val targetUrl = result?.extra
+                if (!targetUrl.isNullOrBlank()) {
+                    viewModel.newTab(targetUrl)
+                    return true
+                }
+                val tempWebView = WebView(context)
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                        val u = req?.url?.toString() ?: return false
+                        viewModel.newTab(u)
+                        tempWebView.destroy()
+                        return true
+                    }
+                }
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+    }
+}
+
+private fun injectExtensions(
+    webView: WebView?,
+    viewModel: BrowserViewModel,
+    url: String,
+    runAt: String
+) {
+    if (webView == null || (!url.startsWith("http://") && !url.startsWith("https://"))) return
+    val bundleJson = RustCore.getScriptsForUrl(viewModel.extensionsDir.absolutePath, url, runAt)
+    val script = runCatching { JSONObject(bundleJson).optString("script") }.getOrDefault("")
+    if (script.isNotBlank()) {
+        webView.evaluateJavascript(script, null)
+    }
+}

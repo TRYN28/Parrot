@@ -1,0 +1,1045 @@
+package com.parrot.browser.ui.screens
+
+import android.view.View
+import android.webkit.WebChromeClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.parrot.browser.BrowserOverlay
+import com.parrot.browser.BrowserUiState
+import com.parrot.browser.BrowserViewModel
+import com.parrot.browser.ParrotWebViewHost
+import com.parrot.browser.SearchEngine
+import com.parrot.browser.ThemeMode
+import com.parrot.browser.UserAgentProfile
+import com.parrot.browser.ui.icons.VectorIcons
+import com.parrot.browser.ui.theme.LocalParrotColors
+
+@Composable
+fun ParrotBrowserScreen(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onPickExtensionFile: () -> Unit,
+    onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
+    onExitFullscreen: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    val focusManager = LocalFocusManager.current
+    val activeTab = state.activeTab
+    var addressText by remember(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+
+    LaunchedEffect(activeTab.url) {
+        addressText = activeTab.url
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .statusBarsPadding()
+    ) {
+        // Top Omnibox & Quick Controls (completely borderless)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Parrot Brand Button -> Home
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(colors.primarySoft)
+                    .clickable {
+                        viewModel.navigateActiveTab(state.searchEngine.homeUrl)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = VectorIcons.ParrotMark,
+                    contentDescription = null,
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            // Borderless Omnibox
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surfaceMuted)
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (activeTab.url.startsWith("https://")) {
+                        VectorIcons.LockShield
+                    } else {
+                        VectorIcons.SearchLens
+                    },
+                    contentDescription = null,
+                    tint = if (activeTab.url.startsWith("https://")) colors.primary else colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                BasicTextField(
+                    value = addressText,
+                    onValueChange = { addressText = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            focusManager.clearFocus()
+                            viewModel.navigateActiveTab(addressText)
+                        }
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = VectorIcons.ReloadIcon,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier
+                        .size(17.dp)
+                        .clickable { viewModel.reload() }
+                )
+            }
+
+            // Extensions button
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (state.activeOverlay == BrowserOverlay.EXTENSIONS) colors.primarySoft else colors.surfaceMuted
+                    )
+                    .clickable {
+                        val next = if (state.activeOverlay == BrowserOverlay.EXTENSIONS) {
+                            BrowserOverlay.NONE
+                        } else {
+                            BrowserOverlay.EXTENSIONS
+                        }
+                        viewModel.setOverlay(next)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = VectorIcons.PuzzleExtension,
+                    contentDescription = null,
+                    tint = if (state.activeOverlay == BrowserOverlay.EXTENSIONS) colors.primary else colors.textPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            // Tabs count button
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (state.activeOverlay == BrowserOverlay.TABS) colors.primarySoft else colors.surfaceMuted
+                    )
+                    .clickable {
+                        val next = if (state.activeOverlay == BrowserOverlay.TABS) {
+                            BrowserOverlay.NONE
+                        } else {
+                            BrowserOverlay.TABS
+                        }
+                        viewModel.setOverlay(next)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = state.tabs.size.toString(),
+                    color = if (state.activeOverlay == BrowserOverlay.TABS) colors.primary else colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Solid flat loading bar (no gradient)
+        if (activeTab.isLoading && activeTab.progress < 100) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(colors.surfaceMuted)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction = (activeTab.progress / 100f).coerceIn(0.05f, 1f))
+                        .height(2.5.dp)
+                        .background(colors.primary)
+                )
+            }
+        }
+
+        // Status message banner
+        if (state.statusMessage != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.primarySoft)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = state.statusMessage,
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = VectorIcons.CloseIcon,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { viewModel.dismissStatusMessage() }
+                )
+            }
+        }
+
+        // Main Content Area (WebView + Overlay)
+        Box(modifier = Modifier.weight(1f)) {
+            key(activeTab.id) {
+                ParrotWebViewHost(
+                    modifier = Modifier.fillMaxSize(),
+                    tab = activeTab,
+                    state = state,
+                    viewModel = viewModel,
+                    onEnterFullscreen = onEnterFullscreen,
+                    onExitFullscreen = onExitFullscreen
+                )
+            }
+
+            when (state.activeOverlay) {
+                BrowserOverlay.NONE -> {}
+                BrowserOverlay.TABS -> TabsOverlay(
+                    state = state,
+                    onSelectTab = viewModel::selectTab,
+                    onCloseTab = viewModel::closeTab,
+                    onNewTab = { viewModel.newTab() },
+                    onNewIncognito = { viewModel.newTab(isIncognito = true) }
+                )
+                BrowserOverlay.EXTENSIONS -> ExtensionsOverlay(
+                    state = state,
+                    onPickFile = onPickExtensionFile,
+                    onOpenChromeStore = {
+                        viewModel.navigateActiveTab("https://chromewebstore.google.com")
+                    },
+                    onOpenEdgeStore = {
+                        viewModel.navigateActiveTab("https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home")
+                    },
+                    onToggleExt = viewModel::toggleExtension,
+                    onRemoveExt = viewModel::removeExtension
+                )
+                BrowserOverlay.LIBRARY -> LibraryOverlay(
+                    state = state,
+                    onOpenUrl = viewModel::navigateActiveTab,
+                    onBookmarkCurrent = viewModel::toggleBookmarkCurrent,
+                    onClearHistory = viewModel::clearHistory
+                )
+                BrowserOverlay.SETTINGS -> SettingsOverlay(
+                    state = state,
+                    viewModel = viewModel
+                )
+            }
+        }
+
+        // Bottom Browser Toolbar (borderless)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ToolbarIconButton(
+                icon = VectorIcons.BackArrow,
+                enabled = activeTab.canGoBack,
+                onClick = viewModel::goBack
+            )
+            ToolbarIconButton(
+                icon = VectorIcons.ForwardArrow,
+                enabled = activeTab.canGoForward,
+                onClick = viewModel::goForward
+            )
+            ToolbarIconButton(
+                icon = VectorIcons.BookmarkStar,
+                active = state.activeOverlay == BrowserOverlay.LIBRARY,
+                onClick = {
+                    viewModel.setOverlay(
+                        if (state.activeOverlay == BrowserOverlay.LIBRARY) BrowserOverlay.NONE else BrowserOverlay.LIBRARY
+                    )
+                }
+            )
+            ToolbarIconButton(
+                icon = VectorIcons.DesktopMonitor,
+                active = activeTab.isDesktop,
+                onClick = viewModel::toggleDesktopForActiveTab
+            )
+            ToolbarIconButton(
+                icon = VectorIcons.SettingsSliders,
+                active = state.activeOverlay == BrowserOverlay.SETTINGS,
+                onClick = {
+                    viewModel.setOverlay(
+                        if (state.activeOverlay == BrowserOverlay.SETTINGS) BrowserOverlay.NONE else BrowserOverlay.SETTINGS
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIconButton(
+    icon: ImageVector,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) colors.primarySoft else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = when {
+                active -> colors.primary
+                enabled -> colors.textPrimary
+                else -> colors.textSecondary.copy(alpha = 0.35f)
+            },
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun TabsOverlay(
+    state: BrowserUiState,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onNewTab: () -> Unit,
+    onNewIncognito: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlatButton(
+                modifier = Modifier.weight(1f),
+                text = "Nueva pestaña",
+                icon = VectorIcons.PlusIcon,
+                bg = colors.primarySoft,
+                fg = colors.primary,
+                onClick = onNewTab
+            )
+            FlatButton(
+                modifier = Modifier.weight(1f),
+                text = "Privada",
+                icon = VectorIcons.LockShield,
+                bg = colors.surfaceMuted,
+                fg = colors.textPrimary,
+                onClick = onNewIncognito
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
+            items(state.tabs, key = { it.id }) { tab ->
+                val isCurrent = tab.id == state.activeTabId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isCurrent) colors.primarySoft else colors.surface)
+                        .clickable { onSelectTab(tab.id) }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (tab.isIncognito) "Privada · ${tab.title}" else tab.title,
+                            color = if (isCurrent) colors.primary else colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = tab.url,
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(colors.surfaceMuted)
+                            .clickable { onCloseTab(tab.id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VectorIcons.CloseIcon,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtensionsOverlay(
+    state: BrowserUiState,
+    onPickFile: () -> Unit,
+    onOpenChromeStore: () -> Unit,
+    onOpenEdgeStore: () -> Unit,
+    onToggleExt: (String, Boolean) -> Unit,
+    onRemoveExt: (String) -> Unit
+) {
+    val colors = LocalParrotColors.current
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Motor de Extensiones en Rust (CRX / ZIP)",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Soporta Manifest V2 y V3 de Chrome y Microsoft Edge. Importa archivos .crx/.zip o descarga desde las tiendas.",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+                FlatButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = "Importar extensión (.crx o .zip)",
+                    icon = VectorIcons.DownloadArrow,
+                    bg = colors.primarySoft,
+                    fg = colors.primary,
+                    onClick = onPickFile
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Chrome Store",
+                        icon = VectorIcons.PuzzleExtension,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = onOpenChromeStore
+                    )
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Edge Add-ons",
+                        icon = VectorIcons.PuzzleExtension,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = onOpenEdgeStore
+                    )
+                }
+            }
+        }
+
+        if (state.extensions.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .padding(22.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No hay extensiones instaladas todavía.",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        } else {
+            items(state.extensions, key = { it.id }) { ext ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${ext.name} v${ext.version}",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "MV${ext.manifestVersion} · ${ext.contentScriptCount} script(s)",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = ext.enabled,
+                        onCheckedChange = { onToggleExt(ext.id, it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.onPrimary,
+                            checkedTrackColor = colors.primary,
+                            uncheckedThumbColor = colors.textSecondary,
+                            uncheckedTrackColor = colors.surfaceMuted,
+                            uncheckedBorderColor = Color.Transparent
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.dangerSoft)
+                            .clickable { onRemoveExt(ext.id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VectorIcons.TrashBin,
+                            contentDescription = null,
+                            tint = colors.danger,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryOverlay(
+    state: BrowserUiState,
+    onOpenUrl: (String) -> Unit,
+    onBookmarkCurrent: () -> Unit,
+    onClearHistory: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlatButton(
+                    modifier = Modifier.weight(1f),
+                    text = "Guardar página actual",
+                    icon = VectorIcons.BookmarkStar,
+                    bg = colors.primarySoft,
+                    fg = colors.primary,
+                    onClick = onBookmarkCurrent
+                )
+                FlatButton(
+                    modifier = Modifier.weight(1f),
+                    text = "Limpiar historial",
+                    icon = VectorIcons.TrashBin,
+                    bg = colors.surfaceMuted,
+                    fg = colors.textPrimary,
+                    onClick = onClearHistory
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = "Marcadores y Accesos Rápidos",
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        items(state.bookmarks) { bm ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surface)
+                    .clickable { onOpenUrl(bm.url) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = VectorIcons.BookmarkStar,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(bm.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(bm.url, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        if (state.history.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Historial reciente",
+                    color = colors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            items(state.history.take(25)) { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .clickable { onOpenUrl(item.url) }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = VectorIcons.HistoryClock,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(item.title, color = colors.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.url, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsOverlay(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel
+) {
+    val colors = LocalParrotColors.current
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Search Engine & User Agent Dropdowns
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Buscador y Compatibilidad",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                SettingsDropdownRow(
+                    title = "Buscador predeterminado",
+                    selectedLabel = state.searchEngine.label,
+                    options = SearchEngine.entries.map { it to it.label },
+                    selectedOption = state.searchEngine,
+                    onSelect = viewModel::setSearchEngine
+                )
+                SettingsDropdownRow(
+                    title = "Perfil de navegador (Bing / Rewards)",
+                    selectedLabel = state.uaProfile.label,
+                    options = UserAgentProfile.entries.map { it to it.label },
+                    selectedOption = state.uaProfile,
+                    onSelect = viewModel::setUserAgentProfile
+                )
+            }
+        }
+
+        // Google & Microsoft Accounts / Sync
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Cuentas y Sincronización",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                AccountRow(
+                    label = "Cuenta de Google",
+                    signedIn = state.accountStatus.googleSignedIn,
+                    onAction = { viewModel.navigateActiveTab("https://accounts.google.com") }
+                )
+                AccountRow(
+                    label = "Cuenta de Microsoft (Bing / Rewards)",
+                    signedIn = state.accountStatus.microsoftSignedIn,
+                    onAction = { viewModel.navigateActiveTab("https://rewards.bing.com") }
+                )
+            }
+        }
+
+        // YouTube Performance & Rust AdBlock
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Rendimiento y YouTube",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                ToggleRow(
+                    title = "Aceleración por hardware (60 FPS YouTube)",
+                    checked = state.youtubeHwAccel,
+                    onCheckedChange = viewModel::setYoutubeHwAccel
+                )
+                ToggleRow(
+                    title = "Bloqueador de rastreadores en Rust",
+                    checked = state.adblockEnabled,
+                    onCheckedChange = viewModel::setAdblockEnabled
+                )
+            }
+        }
+
+        // Theme Selector
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Tema de Parrot",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        val selected = state.themeMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) colors.primarySoft else colors.surfaceMuted)
+                                .clickable { viewModel.setThemeMode(mode) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                color = if (selected) colors.primary else colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SettingsDropdownRow(
+    title: String,
+    selectedLabel: String,
+    options: List<Pair<T, String>>,
+    selectedOption: T,
+    onSelect: (T) -> Unit
+) {
+    val colors = LocalParrotColors.current
+    var expanded by remember { mutableStateOf(false) }
+
+    Column {
+        Text(text = title, color = colors.textSecondary, fontSize = 12.sp)
+        Spacer(modifier = Modifier.height(4.dp))
+        Box {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surfaceMuted)
+                    .clickable { expanded = true }
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(text = selectedLabel, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Icon(
+                    imageVector = VectorIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = colors.surface
+            ) {
+                options.forEach { (opt, label) ->
+                    val isSelected = opt == selectedOption
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) colors.primary else colors.textPrimary,
+                                    fontSize = 13.sp
+                                )
+                                if (isSelected) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = VectorIcons.CheckMark,
+                                        contentDescription = null,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(opt)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountRow(
+    label: String,
+    signedIn: Boolean,
+    onAction: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceMuted)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = if (signedIn) "Sesión activa" else "Sin sesión iniciada",
+                color = if (signedIn) colors.primary else colors.textSecondary,
+                fontSize = 11.sp
+            )
+        }
+        FlatButton(
+            text = if (signedIn) "Abrir" else "Iniciar sesión",
+            icon = VectorIcons.UserAccount,
+            bg = colors.surface,
+            fg = colors.primary,
+            onClick = onAction
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceMuted)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.onPrimary,
+                checkedTrackColor = colors.primary,
+                uncheckedThumbColor = colors.textSecondary,
+                uncheckedTrackColor = colors.surface,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
+}
+
+@Composable
+private fun FlatButton(
+    modifier: Modifier = Modifier,
+    text: String,
+    icon: ImageVector,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

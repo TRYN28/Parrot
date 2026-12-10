@@ -1,0 +1,83 @@
+package com.parrot.browser
+
+enum class SearchEngine(val key: String, val label: String, val homeUrl: String) {
+    GOOGLE("google", "Google", "https://www.google.com"),
+    BING("bing", "Bing (Rewards)", "https://www.bing.com"),
+    DUCKDUCKGO("duckduckgo", "DuckDuckGo", "https://duckduckgo.com"),
+    BRAVE("brave", "Brave Search", "https://search.brave.com"),
+    STARTPAGE("startpage", "Startpage", "https://www.startpage.com")
+}
+
+enum class UserAgentProfile(val label: String, val ua: String) {
+    CHROME_MOBILE(
+        "Chrome Móvil",
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    ),
+    EDGE_MOBILE(
+        "Edge Móvil (Bing/Rewards)",
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.0.0"
+    ),
+    CHROME_DESKTOP(
+        "Chrome Escritorio",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    EDGE_DESKTOP(
+        "Edge Escritorio (Rewards PC)",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+    )
+}
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Sistema"),
+    LIGHT("Claro suave"),
+    DARK("Oscuro suave")
+}
+
+enum class BrowserOverlay {
+    NONE,
+    TABS,
+    EXTENSIONS,
+    LIBRARY,
+    SETTINGS
+}
+
+data class BrowserTab(
+    val id: String,
+    val title: String = "Nueva pestaña",
+    val url: String = "https://www.google.com",
+    val isIncognito: Boolean = false,
+    val isDesktop: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val progress: Int = 100,
+    val isLoading: Boolean = false
+)
+
+data class ExtensionInfo(
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String,
+    val manifestVersion: Int,
+    val enabled: Boolean,
+    val permissions: List<String>,
+    val contentScriptCount: Int,
+    val popupPath: String?,
+    val rootDir: String
+)
+
+data class BookmarkItem(
+    val title: String,
+    val url: String
+)
+
+data class HistoryItem(
+    val title: String,
+    val url: String,
+    val timestamp: Long
+)
+
+data class AccountStatus(
+    val googleSignedIn: Boolean = false,
+    val microsoftSignedIn: Boolean = false
+)

@@ -1,0 +1,12 @@
+.gradle/
+app/build/
+build/
+local.properties
+*.apk
+*.aab
+*.iml
+.idea/
+rust-core/target/
+**/*.rs.bk
+.DS_Store
+Thumbs.db
