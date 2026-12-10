@@ -169,6 +169,9 @@ fun createConfiguredWebView(
                     canGoBack = view?.canGoBack() ?: false,
                     canGoForward = view?.canGoForward() ?: false
                 )
+                if (viewModel.uiState.value.backgroundPlaybackEnabled) {
+                    injectBackgroundMediaSpoof(view)
+                }
                 injectExtensions(view, viewModel, u, "document_start")
             }
 
@@ -186,6 +189,9 @@ fun createConfiguredWebView(
                 )
                 viewModel.recordHistory(pageTitle, u, tab.isIncognito)
                 viewModel.refreshAccountStatus()
+                if (viewModel.uiState.value.backgroundPlaybackEnabled) {
+                    injectBackgroundMediaSpoof(view)
+                }
                 injectExtensions(view, viewModel, u, "document_idle")
             }
         }
@@ -255,6 +261,28 @@ fun createConfiguredWebView(
             }
         }
     }
+}
+
+private fun injectBackgroundMediaSpoof(webView: WebView?) {
+    if (webView == null) return
+    val js = """
+        (function(){
+          if(window.__parrotBgMediaPatched) return;
+          window.__parrotBgMediaPatched = true;
+          try {
+            Object.defineProperty(document, 'hidden', { get: function(){ return false; }, configurable: true });
+            Object.defineProperty(document, 'visibilityState', { get: function(){ return 'visible'; }, configurable: true });
+            Object.defineProperty(document, 'webkitHidden', { get: function(){ return false; }, configurable: true });
+            Object.defineProperty(document, 'webkitVisibilityState', { get: function(){ return 'visible'; }, configurable: true });
+          } catch(e){}
+          var blockEvt = function(e){ e.stopImmediatePropagation(); };
+          ['visibilitychange','webkitvisibilitychange','pagehide'].forEach(function(ev){
+            window.addEventListener(ev, blockEvt, true);
+            document.addEventListener(ev, blockEvt, true);
+          });
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
 }
 
 private fun injectExtensions(

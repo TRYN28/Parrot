@@ -76,6 +76,7 @@ fun ParrotBrowserScreen(
     viewModel: BrowserViewModel,
     onPickExtensionFile: () -> Unit,
     onPickUnpackedFolder: () -> Unit,
+    onRequestPip: () -> Unit,
     onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -94,8 +95,9 @@ fun ParrotBrowserScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.bg)
-            .statusBarsPadding()
+            .let { if (state.isInPipMode) it else it.statusBarsPadding() }
     ) {
+        if (!state.isInPipMode) {
         // Top Omnibox & Quick Controls (completely borderless)
         Row(
             modifier = Modifier
@@ -335,6 +337,7 @@ fun ParrotBrowserScreen(
                 }
             }
         }
+        } // end !isInPipMode top bars
 
         // Status message banner
         if (state.statusMessage != null) {
@@ -420,7 +423,8 @@ fun ParrotBrowserScreen(
                 BrowserOverlay.SETTINGS -> SettingsOverlay(
                     state = state,
                     viewModel = viewModel,
-                    onSharePage = { viewModel.shareCurrentPage(context) }
+                    onSharePage = { viewModel.shareCurrentPage(context) },
+                    onRequestPip = onRequestPip
                 )
             }
 
@@ -529,6 +533,7 @@ fun ParrotBrowserScreen(
         }
 
         // Bottom Browser Toolbar (borderless)
+        if (!state.isInPipMode) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -547,6 +552,10 @@ fun ParrotBrowserScreen(
                 icon = VectorIcons.ForwardArrow,
                 enabled = activeTab.canGoForward,
                 onClick = viewModel::goForward
+            )
+            ToolbarIconButton(
+                icon = VectorIcons.PipWindow,
+                onClick = onRequestPip
             )
             ToolbarIconButton(
                 icon = VectorIcons.BookmarkStar,
@@ -580,6 +589,7 @@ fun ParrotBrowserScreen(
                     )
                 }
             )
+        }
         }
     }
 }
@@ -1340,7 +1350,8 @@ private fun SmallSquareIcon(
 private fun SettingsOverlay(
     state: BrowserUiState,
     viewModel: BrowserViewModel,
-    onSharePage: () -> Unit
+    onSharePage: () -> Unit,
+    onRequestPip: () -> Unit
 ) {
     val colors = LocalParrotColors.current
     val clipboard = LocalClipboardManager.current
@@ -1395,21 +1406,32 @@ private fun SettingsOverlay(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlatButton(
                         modifier = Modifier.weight(1f),
+                        text = "Mini Ventana (PiP)",
+                        icon = VectorIcons.PipWindow,
+                        bg = colors.primarySoft,
+                        fg = colors.primary,
+                        onClick = {
+                            viewModel.setOverlay(BrowserOverlay.NONE)
+                            onRequestPip()
+                        }
+                    )
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
                         text = "Compartir",
                         icon = VectorIcons.ShareIcon,
                         bg = colors.surfaceMuted,
                         fg = colors.textPrimary,
                         onClick = onSharePage
                     )
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Descargas",
-                        icon = VectorIcons.DownloadArrow,
-                        bg = colors.surfaceMuted,
-                        fg = colors.textPrimary,
-                        onClick = { viewModel.setOverlay(BrowserOverlay.DOWNLOADS) }
-                    )
                 }
+                FlatButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = "Descargas",
+                    icon = VectorIcons.DownloadArrow,
+                    bg = colors.surfaceMuted,
+                    fg = colors.textPrimary,
+                    onClick = { viewModel.setOverlay(BrowserOverlay.DOWNLOADS) }
+                )
             }
         }
 
@@ -1540,10 +1562,20 @@ private fun SettingsOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Rendimiento y YouTube",
+                    text = "Rendimiento, YouTube y Multimedia",
                     color = colors.textPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
+                )
+                ToggleRow(
+                    title = "Escuchar en segundo plano (todas las webs)",
+                    checked = state.backgroundPlaybackEnabled,
+                    onCheckedChange = viewModel::setBackgroundPlaybackEnabled
+                )
+                ToggleRow(
+                    title = "Mini ventana automática al salir (PiP)",
+                    checked = state.autoPipOnLeave,
+                    onCheckedChange = viewModel::setAutoPipOnLeave
                 )
                 ToggleRow(
                     title = "Aceleración por hardware (60 FPS YouTube)",

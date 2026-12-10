@@ -248,4 +248,13 @@ object VectorIcons {
             }
         }.build()
     }
+
+    val PipWindow: ImageVector by lazy {
+        ImageVector.Builder("PipWindow", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(3.5f, 5.5f); lineTo(20.5f, 5.5f); lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
+                moveTo(12f, 11.5f); lineTo(18.5f, 11.5f); lineTo(18.5f, 16.5f); lineTo(12f, 16.5f); close()
+            }
+        }.build()
+    }
 }

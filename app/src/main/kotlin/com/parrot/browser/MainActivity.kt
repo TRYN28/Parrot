@@ -1,7 +1,11 @@
 package com.parrot.browser
 
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -92,11 +96,47 @@ class MainActivity : ComponentActivity() {
                     onPickUnpackedFolder = {
                         unpackedFolderPicker.launch(null)
                     },
+                    onRequestPip = { enterMiniWindowPip() },
                     onEnterFullscreen = { view, cb -> enterFullscreen(view, cb) },
                     onExitFullscreen = { exitFullscreen() }
                 )
             }
         }
+    }
+
+    fun enterMiniWindowPip() {
+        viewModel.prepareActiveVideoForPip()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            runCatching { enterPictureInPictureMode(params) }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val state = viewModel.uiState.value
+        if (state.backgroundPlaybackEnabled) {
+            ParrotMediaService.start(this, state.activeTab.title)
+        }
+        val url = state.activeTab.url.lowercase()
+        val isMediaSite = url.contains("youtube.com/watch") ||
+            url.contains("youtu.be/") ||
+            url.contains("youtube.com/shorts") ||
+            url.contains("twitch.tv") ||
+            url.contains("vimeo.com")
+        if (state.autoPipOnLeave && isMediaSite && state.activeOverlay == BrowserOverlay.NONE) {
+            enterMiniWindowPip()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        viewModel.setInPipMode(isInPictureInPictureMode)
     }
 
     private fun enterFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {

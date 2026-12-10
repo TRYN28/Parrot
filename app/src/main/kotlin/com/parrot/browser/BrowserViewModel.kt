@@ -30,6 +30,9 @@ data class BrowserUiState(
     val uaProfile: UserAgentProfile = UserAgentProfile.CHROME_MOBILE,
     val adblockEnabled: Boolean = true,
     val youtubeHwAccel: Boolean = true,
+    val backgroundPlaybackEnabled: Boolean = true,
+    val autoPipOnLeave: Boolean = true,
+    val isInPipMode: Boolean = false,
     val developerMode: Boolean = false,
     val textZoom: Int = 100,
     val blockThirdPartyCookies: Boolean = false,
@@ -148,6 +151,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val theme = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.SYSTEM
         val adblock = prefs.getBoolean("adblock", true)
         val ytHw = prefs.getBoolean("yt_hw_accel", true)
+        val bgPlayback = prefs.getBoolean("bg_playback", true)
+        val autoPip = prefs.getBoolean("auto_pip", true)
         val devMode = prefs.getBoolean("dev_mode", false)
         val textZoom = prefs.getInt("text_zoom", 100)
         val block3p = prefs.getBoolean("block_3p_cookies", false)
@@ -161,6 +166,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             uaProfile = ua,
             adblockEnabled = adblock,
             youtubeHwAccel = ytHw,
+            backgroundPlaybackEnabled = bgPlayback,
+            autoPipOnLeave = autoPip,
             developerMode = devMode,
             textZoom = textZoom,
             blockThirdPartyCookies = block3p,
@@ -323,6 +330,37 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setDeveloperMode(enabled: Boolean) {
         prefs.edit().putBoolean("dev_mode", enabled).apply()
         _uiState.update { it.copy(developerMode = enabled) }
+    }
+
+    fun setBackgroundPlaybackEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("bg_playback", enabled).apply()
+        _uiState.update { it.copy(backgroundPlaybackEnabled = enabled) }
+        if (!enabled) {
+            ParrotMediaService.stop(getApplication())
+        }
+    }
+
+    fun setAutoPipOnLeave(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_pip", enabled).apply()
+        _uiState.update { it.copy(autoPipOnLeave = enabled) }
+    }
+
+    fun setInPipMode(inPip: Boolean) {
+        _uiState.update { it.copy(isInPipMode = inPip, activeOverlay = if (inPip) BrowserOverlay.NONE else it.activeOverlay) }
+    }
+
+    fun prepareActiveVideoForPip() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val js = """
+            (function(){
+              var vids = Array.from(document.querySelectorAll('video'));
+              var playing = vids.find(function(v){ return !v.paused && !v.ended; }) || vids[0];
+              if (playing) {
+                try { playing.scrollIntoView({block:'center', inline:'center'}); } catch(e){}
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
     }
 
     fun setTextZoom(zoom: Int) {
