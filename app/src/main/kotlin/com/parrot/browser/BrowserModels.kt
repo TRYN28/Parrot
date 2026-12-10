@@ -39,6 +39,7 @@ enum class BrowserOverlay {
     EXTENSIONS,
     LIBRARY,
     PASSWORDS,
+    DOWNLOADS,
     SETTINGS
 }
 
@@ -89,4 +90,17 @@ data class SavedCredential(
     val username: String,
     val password: String,
     val note: String = ""
+)
+
+data class DownloadEntry(
+    val id: String,
+    val fileName: String,
+    val url: String,
+    val timestamp: Long
+)
+
+data class ReaderArticle(
+    val title: String,
+    val content: String,
+    val url: String
 )

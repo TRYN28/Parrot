@@ -10,6 +10,8 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -83,12 +85,20 @@ fun createConfiguredWebView(
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(!tab.isIncognito)
-        cookieManager.setAcceptThirdPartyCookies(this, !tab.isIncognito)
+        cookieManager.setAcceptThirdPartyCookies(
+            this,
+            !tab.isIncognito && !state.blockThirdPartyCookies
+        )
+
+        setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+            viewModel.updateFindMatches(activeMatchOrdinal, numberOfMatches)
+        }
 
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = !tab.isIncognito
             databaseEnabled = !tab.isIncognito
+            textZoom = state.textZoom
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
@@ -116,15 +126,16 @@ fun createConfiguredWebView(
                 viewModel.installExtensionFromUrl(url)
             } else {
                 runCatching {
+                    val fileName = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "descarga"
                     val req = DownloadManager.Request(Uri.parse(url)).apply {
                         setMimeType(mimetype)
                         addRequestHeader("User-Agent", userAgent)
                         setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        val fileName = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "descarga"
                         setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                     }
                     val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                     dm.enqueue(req)
+                    viewModel.recordDownload(fileName, url)
                 }
             }
         }
@@ -202,6 +213,17 @@ fun createConfiguredWebView(
 
             override fun onHideCustomView() {
                 onExitFullscreen()
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                callback?.invoke(origin, true, false)
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request?.grant(request.resources)
             }
 
             override fun onCreateWindow(

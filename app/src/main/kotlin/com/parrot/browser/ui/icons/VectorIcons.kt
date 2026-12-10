@@ -221,4 +221,31 @@ object VectorIcons {
             }
         }.build()
     }
+
+    val ShareIcon: ImageVector by lazy {
+        ImageVector.Builder("ShareIcon", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 4f); lineTo(12f, 14f)
+                moveTo(8f, 8f); lineTo(12f, 4f); lineTo(16f, 8f)
+                moveTo(5f, 13f); lineTo(5f, 19f); lineTo(19f, 19f); lineTo(19f, 13f)
+            }
+        }.build()
+    }
+
+    val BookReader: ImageVector by lazy {
+        ImageVector.Builder("BookReader", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 5f); lineTo(10f, 5f); curveTo(11.2f, 5f, 12f, 5.8f, 12f, 7f); lineTo(12f, 19f); curveTo(12f, 18f, 11f, 17.5f, 10f, 17.5f); lineTo(4f, 17.5f); close()
+                moveTo(20f, 5f); lineTo(14f, 5f); curveTo(12.8f, 5f, 12f, 5.8f, 12f, 7f); lineTo(12f, 19f); curveTo(12f, 18f, 13f, 17.5f, 14f, 17.5f); lineTo(20f, 17.5f); close()
+            }
+        }.build()
+    }
+
+    val ChevronUp: ImageVector by lazy {
+        ImageVector.Builder("ChevronUp", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6.5f, 14.5f); lineTo(12f, 9f); lineTo(17.5f, 14.5f)
+            }
+        }.build()
+    }
 }

@@ -2,9 +2,11 @@ package com.parrot.browser
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,14 +31,24 @@ data class BrowserUiState(
     val adblockEnabled: Boolean = true,
     val youtubeHwAccel: Boolean = true,
     val developerMode: Boolean = false,
+    val textZoom: Int = 100,
+    val blockThirdPartyCookies: Boolean = false,
+    val doNotTrack: Boolean = true,
+    val findBarVisible: Boolean = false,
+    val findQuery: String = "",
+    val findCurrentMatch: Int = 0,
+    val findTotalMatches: Int = 0,
+    val readerArticle: ReaderArticle? = null,
     val tabs: List<BrowserTab> = listOf(
         BrowserTab(id = "tab-1", title = "Google", url = "https://www.google.com")
     ),
+    val closedTabs: List<BrowserTab> = emptyList(),
     val activeTabId: String = "tab-1",
     val activeOverlay: BrowserOverlay = BrowserOverlay.NONE,
     val extensions: List<ExtensionInfo> = emptyList(),
     val bookmarks: List<BookmarkItem> = defaultBookmarks(),
     val history: List<HistoryItem> = emptyList(),
+    val downloads: List<DownloadEntry> = emptyList(),
     val credentials: List<SavedCredential> = emptyList(),
     val accountStatus: AccountStatus = AccountStatus(),
     val statusMessage: String? = null,
@@ -137,6 +149,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val adblock = prefs.getBoolean("adblock", true)
         val ytHw = prefs.getBoolean("yt_hw_accel", true)
         val devMode = prefs.getBoolean("dev_mode", false)
+        val textZoom = prefs.getInt("text_zoom", 100)
+        val block3p = prefs.getBoolean("block_3p_cookies", false)
+        val dnt = prefs.getBoolean("do_not_track", true)
         val savedBookmarks = loadBookmarks()
         val savedCreds = loadCredentials()
 
@@ -147,6 +162,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             adblockEnabled = adblock,
             youtubeHwAccel = ytHw,
             developerMode = devMode,
+            textZoom = textZoom,
+            blockThirdPartyCookies = block3p,
+            doNotTrack = dnt,
             tabs = listOf(
                 BrowserTab(
                     id = "tab-1",
@@ -307,6 +325,160 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(developerMode = enabled) }
     }
 
+    fun setTextZoom(zoom: Int) {
+        prefs.edit().putInt("text_zoom", zoom).apply()
+        _uiState.update { it.copy(textZoom = zoom) }
+        webViews.values.forEach { it.settings.textZoom = zoom }
+    }
+
+    fun setBlockThirdPartyCookies(block: Boolean) {
+        prefs.edit().putBoolean("block_3p_cookies", block).apply()
+        _uiState.update { it.copy(blockThirdPartyCookies = block) }
+        val cm = CookieManager.getInstance()
+        webViews.values.forEach { cm.setAcceptThirdPartyCookies(it, !block) }
+    }
+
+    fun setDoNotTrack(enabled: Boolean) {
+        prefs.edit().putBoolean("do_not_track", enabled).apply()
+        _uiState.update { it.copy(doNotTrack = enabled) }
+    }
+
+    fun toggleFindBar() {
+        val next = !_uiState.value.findBarVisible
+        if (!next) {
+            webViews[_uiState.value.activeTabId]?.clearMatches()
+        }
+        _uiState.update {
+            it.copy(
+                findBarVisible = next,
+                findQuery = if (next) it.findQuery else "",
+                findCurrentMatch = 0,
+                findTotalMatches = 0
+            )
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        _uiState.update { it.copy(findQuery = query) }
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        if (query.isBlank()) {
+            wv.clearMatches()
+            _uiState.update { it.copy(findCurrentMatch = 0, findTotalMatches = 0) }
+        } else {
+            wv.findAllAsync(query)
+        }
+    }
+
+    fun findNext(forward: Boolean) {
+        webViews[_uiState.value.activeTabId]?.findNext(forward)
+    }
+
+    fun updateFindMatches(activeOrdinal: Int, count: Int) {
+        _uiState.update {
+            it.copy(
+                findCurrentMatch = if (count > 0) activeOrdinal + 1 else 0,
+                findTotalMatches = count
+            )
+        }
+    }
+
+    fun recordDownload(fileName: String, url: String) {
+        val entry = DownloadEntry(
+            id = UUID.randomUUID().toString().take(8),
+            fileName = fileName,
+            url = url,
+            timestamp = System.currentTimeMillis()
+        )
+        _uiState.update {
+            it.copy(
+                downloads = listOf(entry) + it.downloads,
+                statusMessage = "Descargando $fileName..."
+            )
+        }
+    }
+
+    fun clearDownloads() {
+        _uiState.update { it.copy(downloads = emptyList()) }
+    }
+
+    fun openReaderMode() {
+        val tab = _uiState.value.activeTab
+        val wv = webViews[tab.id] ?: return
+        val js = """
+            (function(){
+              var title = document.title || '';
+              var art = document.querySelector('article') || document.querySelector('main') || document.body;
+              var paras = Array.from(art.querySelectorAll('p, h1, h2, h3, li'))
+                .map(function(el){ return (el.innerText || '').trim(); })
+                .filter(function(t){ return t.length > 25; });
+              var text = paras.length > 0 ? paras.join('\n\n') : (art.innerText || '').slice(0, 12000);
+              return JSON.stringify({title: title, content: text});
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js) { raw ->
+            runCatching {
+                val decoded = JSONObject("{\"v\":$raw}").getString("v")
+                val obj = JSONObject(decoded)
+                val title = obj.optString("title").ifBlank { tab.title }
+                val content = obj.optString("content").ifBlank { "No se encontró texto principal para modo lectura." }
+                _uiState.update {
+                    it.copy(readerArticle = ReaderArticle(title = title, content = content, url = tab.url))
+                }
+            }
+        }
+    }
+
+    fun closeReaderMode() {
+        _uiState.update { it.copy(readerArticle = null) }
+    }
+
+    fun shareCurrentPage(context: Context) {
+        val tab = _uiState.value.activeTab
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, tab.title)
+            putExtra(Intent.EXTRA_TEXT, tab.url)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(Intent.createChooser(intent, "Compartir enlace"))
+    }
+
+    fun clearAllBrowsingData() {
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        WebStorage.getInstance().deleteAllData()
+        webViews.values.forEach { it.clearCache(true) }
+        _uiState.update {
+            it.copy(
+                history = emptyList(),
+                accountStatus = AccountStatus(),
+                statusMessage = "Caché, cookies e historial eliminados."
+            )
+        }
+    }
+
+    fun exportBackupJson(): String {
+        val root = JSONObject()
+        val bmArr = JSONArray()
+        _uiState.value.bookmarks.forEach {
+            bmArr.put(JSONObject().put("title", it.title).put("url", it.url))
+        }
+        val credArr = JSONArray()
+        _uiState.value.credentials.forEach {
+            credArr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("site", it.site)
+                    .put("username", it.username)
+                    .put("password", it.password)
+                    .put("note", it.note)
+            )
+        }
+        root.put("bookmarks", bmArr)
+        root.put("credentials", credArr)
+        return root.toString(2)
+    }
+
     fun setOverlay(overlay: BrowserOverlay) {
         if (overlay == BrowserOverlay.SETTINGS) {
             refreshAccountStatus()
@@ -451,11 +623,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closeTab(tabId: String) {
+        val closingTab = _uiState.value.tabs.firstOrNull { it.id == tabId }
         val wv = webViews.remove(tabId)
         wv?.stopLoading()
         wv?.destroy()
 
         _uiState.update { state ->
+            val nextClosed = if (closingTab != null && !closingTab.isIncognito) {
+                (listOf(closingTab) + state.closedTabs).take(10)
+            } else {
+                state.closedTabs
+            }
             val remaining = state.tabs.filterNot { it.id == tabId }
             if (remaining.isEmpty()) {
                 val fresh = BrowserTab(
@@ -463,12 +641,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     title = state.searchEngine.label,
                     url = state.searchEngine.homeUrl
                 )
-                state.copy(tabs = listOf(fresh), activeTabId = fresh.id)
+                state.copy(tabs = listOf(fresh), activeTabId = fresh.id, closedTabs = nextClosed)
             } else {
                 val nextActive = if (state.activeTabId == tabId) remaining.last().id else state.activeTabId
-                state.copy(tabs = remaining, activeTabId = nextActive)
+                state.copy(tabs = remaining, activeTabId = nextActive, closedTabs = nextClosed)
             }
         }
+    }
+
+    fun reopenLastClosedTab() {
+        val last = _uiState.value.closedTabs.firstOrNull() ?: return
+        _uiState.update { it.copy(closedTabs = it.closedTabs.drop(1)) }
+        newTab(url = last.url, isIncognito = false)
     }
 
     fun toggleDesktopForActiveTab() {
