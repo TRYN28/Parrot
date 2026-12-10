@@ -38,6 +38,7 @@ enum class BrowserOverlay {
     TABS,
     EXTENSIONS,
     LIBRARY,
+    PASSWORDS,
     SETTINGS
 }
 
@@ -80,4 +81,12 @@ data class HistoryItem(
 data class AccountStatus(
     val googleSignedIn: Boolean = false,
     val microsoftSignedIn: Boolean = false
+)
+
+data class SavedCredential(
+    val id: String,
+    val site: String,
+    val username: String,
+    val password: String,
+    val note: String = ""
 )

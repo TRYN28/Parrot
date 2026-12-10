@@ -2,6 +2,8 @@ package com.parrot.browser
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
@@ -26,6 +28,7 @@ data class BrowserUiState(
     val uaProfile: UserAgentProfile = UserAgentProfile.CHROME_MOBILE,
     val adblockEnabled: Boolean = true,
     val youtubeHwAccel: Boolean = true,
+    val developerMode: Boolean = false,
     val tabs: List<BrowserTab> = listOf(
         BrowserTab(id = "tab-1", title = "Google", url = "https://www.google.com")
     ),
@@ -34,9 +37,10 @@ data class BrowserUiState(
     val extensions: List<ExtensionInfo> = emptyList(),
     val bookmarks: List<BookmarkItem> = defaultBookmarks(),
     val history: List<HistoryItem> = emptyList(),
+    val credentials: List<SavedCredential> = emptyList(),
     val accountStatus: AccountStatus = AccountStatus(),
     val statusMessage: String? = null,
-    val activePopupUrl: String? = null
+    val activePopupExt: ExtensionInfo? = null
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -69,8 +73,58 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val webViews = mutableMapOf<String, WebView>()
 
     init {
+        installBundledAdDockIfNeeded(application)
         refreshExtensions()
         refreshAccountStatus()
+    }
+
+    private fun installBundledAdDockIfNeeded(app: Application) {
+        val targetDir = File(extensionsDir, "addocks_ext")
+        val metaFile = File(targetDir, "parrot_meta.json")
+        if (metaFile.exists()) return
+
+        runCatching {
+            copyAssetDir(app, "default_extensions/addocks_ext", targetDir)
+            val meta = JSONObject().apply {
+                put("id", "addocks_ext")
+                put("enabled", true)
+                put("content_root", targetDir.absolutePath)
+            }
+            metaFile.writeText(meta.toString())
+
+            // Seed AdDock default settings into shared extension storage
+            val extPrefs = app.getSharedPreferences("parrot_ext_addocks_ext_local", Context.MODE_PRIVATE)
+            if (!extPrefs.contains("enabled")) {
+                extPrefs.edit()
+                    .putString("enabled", "true")
+                    .putString("hyperSpeed", "true")
+                    .putString("muteAds", "true")
+                    .putString("autoSkip", "true")
+                    .putString("showMiniDock", "true")
+                    .putString("netBlocking", "true")
+                    .putString("blockPopups", "true")
+                    .putString("cleanCookies", "true")
+                    .putString("returnDislike", "true")
+                    .putString("theme", "\"slate\"")
+                    .putString("accent", "\"sage\"")
+                    .apply()
+            }
+        }
+    }
+
+    private fun copyAssetDir(context: Context, assetPath: String, destDir: File) {
+        val assets = context.assets.list(assetPath) ?: return
+        if (assets.isEmpty()) {
+            destDir.parentFile?.mkdirs()
+            context.assets.open(assetPath).use { input ->
+                destDir.outputStream().use { output -> input.copyTo(output) }
+            }
+        } else {
+            destDir.mkdirs()
+            assets.forEach { child ->
+                copyAssetDir(context, "$assetPath/$child", File(destDir, child))
+            }
+        }
     }
 
     private fun loadInitialState(): BrowserUiState {
@@ -82,7 +136,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val theme = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.SYSTEM
         val adblock = prefs.getBoolean("adblock", true)
         val ytHw = prefs.getBoolean("yt_hw_accel", true)
+        val devMode = prefs.getBoolean("dev_mode", false)
         val savedBookmarks = loadBookmarks()
+        val savedCreds = loadCredentials()
 
         return BrowserUiState(
             themeMode = theme,
@@ -90,6 +146,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             uaProfile = ua,
             adblockEnabled = adblock,
             youtubeHwAccel = ytHw,
+            developerMode = devMode,
             tabs = listOf(
                 BrowserTab(
                     id = "tab-1",
@@ -97,8 +154,93 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     url = engine.homeUrl
                 )
             ),
-            bookmarks = savedBookmarks
+            bookmarks = savedBookmarks,
+            credentials = savedCreds
         )
+    }
+
+    private fun loadCredentials(): List<SavedCredential> {
+        val raw = prefs.getString("credentials_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                SavedCredential(
+                    id = o.getString("id"),
+                    site = o.getString("site"),
+                    username = o.getString("username"),
+                    password = o.getString("password"),
+                    note = o.optString("note", "")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCredentials(list: List<SavedCredential>) {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("site", c.site)
+                put("username", c.username)
+                put("password", c.password)
+                put("note", c.note)
+            })
+        }
+        prefs.edit().putString("credentials_json", arr.toString()).apply()
+    }
+
+    fun addCredential(site: String, username: String, password: String, note: String) {
+        if (site.isBlank() || username.isBlank() || password.isBlank()) return
+        val item = SavedCredential(
+            id = UUID.randomUUID().toString().take(8),
+            site = site.trim(),
+            username = username.trim(),
+            password = password,
+            note = note.trim()
+        )
+        val next = listOf(item) + _uiState.value.credentials
+        saveCredentials(next)
+        _uiState.update {
+            it.copy(credentials = next, statusMessage = "Credencial guardada para ${item.site}.")
+        }
+    }
+
+    fun deleteCredential(id: String) {
+        val next = _uiState.value.credentials.filterNot { it.id == id }
+        saveCredentials(next)
+        _uiState.update { it.copy(credentials = next) }
+    }
+
+    fun autofillCredential(cred: SavedCredential) {
+        val tabId = _uiState.value.activeTabId
+        val wv = webViews[tabId] ?: return
+        val userJson = JSONObject.quote(cred.username)
+        val passJson = JSONObject.quote(cred.password)
+        val js = """
+            (function(){
+              var setVal=function(el,val){
+                if(!el)return false;
+                var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+                setter.call(el,val);
+                el.dispatchEvent(new Event('input',{bubbles:true}));
+                el.dispatchEvent(new Event('change',{bubbles:true}));
+                return true;
+              };
+              var passEl=document.querySelector('input[type="password"]');
+              var userEl=document.querySelector('input[type="email"],input[name*="user"],input[name*="email"],input[name*="login"],input[autocomplete="username"],input[type="text"]');
+              var uOk=setVal(userEl,$userJson);
+              var pOk=setVal(passEl,$passJson);
+              return uOk||pOk;
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        _uiState.update {
+            it.copy(
+                activeOverlay = BrowserOverlay.NONE,
+                statusMessage = "Autocompletado aplicado (${cred.username})."
+            )
+        }
     }
 
     private fun loadBookmarks(): List<BookmarkItem> {
@@ -160,6 +302,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(youtubeHwAccel = enabled) }
     }
 
+    fun setDeveloperMode(enabled: Boolean) {
+        prefs.edit().putBoolean("dev_mode", enabled).apply()
+        _uiState.update { it.copy(developerMode = enabled) }
+    }
+
     fun setOverlay(overlay: BrowserOverlay) {
         if (overlay == BrowserOverlay.SETTINGS) {
             refreshAccountStatus()
@@ -177,12 +324,96 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val popup = ext.popupPath ?: return
         val file = File(ext.rootDir, popup)
         if (file.exists()) {
-            _uiState.update { it.copy(activePopupUrl = "file://${file.absolutePath}") }
+            _uiState.update { it.copy(activePopupExt = ext) }
+        } else {
+            _uiState.update { it.copy(statusMessage = "No se encontró el popup de la extensión.") }
         }
     }
 
     fun closeExtensionPopup() {
-        _uiState.update { it.copy(activePopupUrl = null) }
+        _uiState.update { it.copy(activePopupExt = null) }
+    }
+
+    fun reloadExtension(ext: ExtensionInfo) {
+        refreshExtensions()
+        webViews[_uiState.value.activeTabId]?.reload()
+        _uiState.update { it.copy(statusMessage = "Extensión '${ext.name}' recargada.") }
+    }
+
+    fun installUnpackedFolder(treeUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val app = getApplication<Application>()
+                val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                val id = "unpacked_${UUID.randomUUID().toString().take(6)}"
+                val targetDir = File(extensionsDir, id).apply { mkdirs() }
+                copyDocumentTree(app, treeUri, docId, targetDir)
+
+                val manifestFile = File(targetDir, "manifest.json")
+                if (!manifestFile.exists()) {
+                    targetDir.deleteRecursively()
+                    error("La carpeta seleccionada no contiene manifest.json")
+                }
+                val manifest = JSONObject(manifestFile.readText())
+                val cleanId = manifest.optString("name", id)
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "_")
+                    .trim('_')
+                    .ifBlank { id }
+                val finalDir = File(extensionsDir, cleanId)
+                if (finalDir.exists() && finalDir != targetDir) finalDir.deleteRecursively()
+                targetDir.renameTo(finalDir)
+
+                val meta = JSONObject().apply {
+                    put("id", cleanId)
+                    put("enabled", true)
+                    put("content_root", finalDir.absolutePath)
+                }
+                File(finalDir, "parrot_meta.json").writeText(meta.toString())
+                manifest.optString("name", cleanId)
+            }.onSuccess { extName ->
+                refreshExtensions()
+                _uiState.update { it.copy(statusMessage = "Extensión descomprimida '$extName' cargada.") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(statusMessage = "Error al cargar carpeta: ${err.message}") }
+            }
+        }
+    }
+
+    private fun copyDocumentTree(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        destDir: File
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val childId = cursor.getString(0)
+                val name = cursor.getString(1)
+                val mime = cursor.getString(2)
+                val outTarget = File(destDir, name)
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    outTarget.mkdirs()
+                    copyDocumentTree(context, treeUri, childId, outTarget)
+                } else {
+                    val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                    context.contentResolver.openInputStream(fileUri)?.use { input ->
+                        outTarget.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+        }
     }
 
     fun navigateActiveTab(rawInput: String) {

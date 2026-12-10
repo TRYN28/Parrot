@@ -79,6 +79,8 @@ fun createConfiguredWebView(
             null
         )
 
+        addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotExtBridge")
+
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(!tab.isIncognito)
         cookieManager.setAcceptThirdPartyCookies(this, !tab.isIncognito)
@@ -245,4 +247,44 @@ private fun injectExtensions(
     if (script.isNotBlank()) {
         webView.evaluateJavascript(script, null)
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ExtensionPopupWebView(
+    modifier: Modifier = Modifier,
+    ext: ExtensionInfo,
+    viewModel: BrowserViewModel
+) {
+    val popupFile = java.io.File(ext.rootDir, ext.popupPath ?: "popup/popup.html")
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotExtBridge")
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = true
+                    allowFileAccessFromFileURLs = true
+                    allowUniversalAccessFromFileURLs = true
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        val poly = RustCore.getExtensionPolyfill(ext.id)
+                        if (poly.isNotBlank()) view?.evaluateJavascript(poly, null)
+                    }
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        val poly = RustCore.getExtensionPolyfill(ext.id)
+                        if (poly.isNotBlank()) view?.evaluateJavascript(poly, null)
+                    }
+                }
+                loadUrl("file://${popupFile.absolutePath}")
+            }
+        }
+    )
 }

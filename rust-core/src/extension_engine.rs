@@ -9,6 +9,8 @@ pub struct ContentScriptEntry {
     #[serde(default)]
     pub matches: Vec<String>,
     #[serde(default)]
+    pub exclude_matches: Vec<String>,
+    #[serde(default)]
     pub js: Vec<String>,
     #[serde(default)]
     pub css: Vec<String>,
@@ -351,33 +353,62 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
+pub fn public_polyfill_js(ext_id: &str) -> String {
+    webextension_polyfill_js(ext_id)
+}
+
 fn webextension_polyfill_js(ext_id: &str) -> String {
     format!(
         r#"(function(){{
 if(!window.__parrotExtInit){{
   window.__parrotExtInit=true;
-  var makeStorage=function(prefix){{
+  var listeners={{storage:[],runtime:[],tabs:[]}};
+  var makeStorage=function(area){{
     return {{
       get:function(keys,cb){{
         var res={{}};
         try{{
-          var list=Array.isArray(keys)?keys:(typeof keys==='string'?[keys]:Object.keys(keys||{{}}));
-          list.forEach(function(k){{
-            var raw=localStorage.getItem(prefix+k);
-            if(raw!==null){{try{{res[k]=JSON.parse(raw);}}catch(e){{res[k]=raw;}}}}
-            else if(keys&&typeof keys==='object'&&!Array.isArray(keys)&&k in keys){{res[k]=keys[k];}}
-          }});
+          if(window.ParrotExtBridge){{
+            var rawJson=window.ParrotExtBridge.storageGet({id:?},area,JSON.stringify(keys===undefined?null:keys));
+            res=JSON.parse(rawJson||'{{}}');
+          }}else{{
+            var prefix='parrot_ext_'+area+'_';
+            var list=Array.isArray(keys)?keys:(typeof keys==='string'?[keys]:Object.keys(keys||{{}}));
+            list.forEach(function(k){{
+              var raw=localStorage.getItem(prefix+k);
+              if(raw!==null){{try{{res[k]=JSON.parse(raw);}}catch(e){{res[k]=raw;}}}}
+              else if(keys&&typeof keys==='object'&&!Array.isArray(keys)&&k in keys){{res[k]=keys[k];}}
+            }});
+          }}
         }}catch(e){{}}
         if(cb)cb(res);
         return Promise.resolve(res);
       }},
       set:function(items,cb){{
-        try{{Object.keys(items||{{}}).forEach(function(k){{localStorage.setItem(prefix+k,JSON.stringify(items[k]));}});}}catch(e){{}}
+        try{{
+          if(window.ParrotExtBridge){{
+            window.ParrotExtBridge.storageSet({id:?},area,JSON.stringify(items||{{}}));
+          }}else{{
+            var prefix='parrot_ext_'+area+'_';
+            Object.keys(items||{{}}).forEach(function(k){{localStorage.setItem(prefix+k,JSON.stringify(items[k]));}});
+          }}
+          var changes={{}};
+          Object.keys(items||{{}}).forEach(function(k){{changes[k]={{newValue:items[k]}};}});
+          listeners.storage.forEach(function(fn){{try{{fn(changes,area);}}catch(e){{}}}});
+        }}catch(e){{}}
         if(cb)cb();
         return Promise.resolve();
       }},
       remove:function(keys,cb){{
-        try{{(Array.isArray(keys)?keys:[keys]).forEach(function(k){{localStorage.removeItem(prefix+k);}});}}catch(e){{}}
+        try{{
+          var arr=Array.isArray(keys)?keys:[keys];
+          if(window.ParrotExtBridge){{
+            window.ParrotExtBridge.storageRemove({id:?},area,JSON.stringify(arr));
+          }}else{{
+            var prefix='parrot_ext_'+area+'_';
+            arr.forEach(function(k){{localStorage.removeItem(prefix+k);}});
+          }}
+        }}catch(e){{}}
         if(cb)cb();
         return Promise.resolve();
       }}
@@ -386,14 +417,68 @@ if(!window.__parrotExtInit){{
   window.chrome=window.chrome||{{}};
   window.chrome.runtime=window.chrome.runtime||{{
     id:{id:?},
+    lastError:null,
     getURL:function(p){{return p;}},
-    onMessage:{{addListener:function(){{}}}},
-    sendMessage:function(m,cb){{if(cb)cb({{}});return Promise.resolve({{}});}}
+    onInstalled:{{addListener:function(){{}}}},
+    onStartup:{{addListener:function(){{}}}},
+    onMessage:{{addListener:function(fn){{listeners.runtime.push(fn);}}}},
+    sendMessage:function(msg,cb){{
+      var p=new Promise(function(resolve){{
+        try{{
+          if(window.ParrotExtBridge){{
+            var raw=window.ParrotExtBridge.sendRuntimeMessage({id:?},JSON.stringify(msg||{{}}));
+            var parsed=JSON.parse(raw||'{{}}');
+            if(cb)cb(parsed);
+            resolve(parsed);
+            return;
+          }}
+        }}catch(e){{}}
+        if(cb)cb({{}});
+        resolve({{}});
+      }});
+      return p;
+    }}
   }};
   window.chrome.storage=window.chrome.storage||{{
-    local:makeStorage('parrot_ext_local_'),
-    sync:makeStorage('parrot_ext_sync_')
+    local:makeStorage('local'),
+    sync:makeStorage('sync'),
+    onChanged:{{addListener:function(fn){{listeners.storage.push(fn);}}}}
   }};
+  window.chrome.tabs=window.chrome.tabs||{{
+    query:function(q,cb){{
+      var tabs=[{{id:1,active:true,url:location.href,title:document.title}}];
+      try{{
+        if(window.ParrotExtBridge){{
+          tabs=JSON.parse(window.ParrotExtBridge.queryActiveTab());
+        }}
+      }}catch(e){{}}
+      if(cb)cb(tabs);
+      return Promise.resolve(tabs);
+    }},
+    sendMessage:function(tabId,msg,cb){{
+      try{{
+        if(window.ParrotExtBridge){{
+          window.ParrotExtBridge.sendTabMessage(JSON.stringify(msg||{{}}));
+        }}
+      }}catch(e){{}}
+      if(cb)cb({{}});
+      return Promise.resolve({{}});
+    }},
+    create:function(opts,cb){{
+      if(opts&&opts.url&&window.ParrotExtBridge){{window.ParrotExtBridge.openTab(opts.url);}}
+      if(cb)cb({{id:2}});
+      return Promise.resolve({{id:2}});
+    }}
+  }};
+  window.chrome.declarativeNetRequest=window.chrome.declarativeNetRequest||{{
+    updateDynamicRules:function(o,cb){{if(cb)cb();return Promise.resolve();}},
+    getDynamicRules:function(cb){{if(cb)cb([]);return Promise.resolve([]);}}
+  }};
+  window.chrome.alarms=window.chrome.alarms||{{
+    create:function(){{}},
+    onAlarm:{{addListener:function(){{}}}}
+  }};
+  window.chrome.commands=window.chrome.commands||{{onCommand:{{addListener:function(){{}}}}}};
   window.chrome.i18n=window.chrome.i18n||{{getMessage:function(k){{return k;}}}};
   window.browser=window.browser||window.chrome;
 }}
@@ -434,6 +519,9 @@ pub fn build_injection_bundle(
                 continue;
             }
             if !cs.matches.iter().any(|m| matches_url_pattern(m, url)) {
+                continue;
+            }
+            if cs.exclude_matches.iter().any(|m| matches_url_pattern(m, url)) {
                 continue;
             }
             if !ext_matched {

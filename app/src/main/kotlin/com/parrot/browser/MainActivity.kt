@@ -39,6 +39,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val unpackedFolderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
+            if (treeUri != null) {
+                viewModel.installUnpackedFolder(treeUri)
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -81,6 +88,9 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onPickExtensionFile = {
                         extensionPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    },
+                    onPickUnpackedFolder = {
+                        unpackedFolderPicker.launch(null)
                     },
                     onEnterFullscreen = { view, cb -> enterFullscreen(view, cb) },
                     onExitFullscreen = { exitFullscreen() }

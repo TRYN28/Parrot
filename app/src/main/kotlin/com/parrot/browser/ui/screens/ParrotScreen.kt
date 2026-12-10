@@ -43,17 +43,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parrot.browser.BrowserOverlay
 import com.parrot.browser.BrowserUiState
 import com.parrot.browser.BrowserViewModel
+import com.parrot.browser.ExtensionPopupWebView
 import com.parrot.browser.ParrotWebViewHost
+import com.parrot.browser.SavedCredential
 import com.parrot.browser.SearchEngine
 import com.parrot.browser.ThemeMode
 import com.parrot.browser.UserAgentProfile
@@ -65,6 +71,7 @@ fun ParrotBrowserScreen(
     state: BrowserUiState,
     viewModel: BrowserViewModel,
     onPickExtensionFile: () -> Unit,
+    onPickUnpackedFolder: () -> Unit,
     onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -279,6 +286,10 @@ fun ParrotBrowserScreen(
                 BrowserOverlay.EXTENSIONS -> ExtensionsOverlay(
                     state = state,
                     onPickFile = onPickExtensionFile,
+                    onPickFolder = onPickUnpackedFolder,
+                    onToggleDevMode = viewModel::setDeveloperMode,
+                    onOpenPopup = viewModel::openExtensionPopup,
+                    onReloadExt = viewModel::reloadExtension,
                     onOpenChromeStore = {
                         viewModel.navigateActiveTab("https://chromewebstore.google.com")
                     },
@@ -294,10 +305,67 @@ fun ParrotBrowserScreen(
                     onBookmarkCurrent = viewModel::toggleBookmarkCurrent,
                     onClearHistory = viewModel::clearHistory
                 )
+                BrowserOverlay.PASSWORDS -> PasswordsOverlay(
+                    state = state,
+                    viewModel = viewModel
+                )
                 BrowserOverlay.SETTINGS -> SettingsOverlay(
                     state = state,
                     viewModel = viewModel
                 )
+            }
+
+            // Extension Popup Sheet (e.g. AdDock popup.html)
+            val popupExt = state.activePopupExt
+            if (popupExt != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.bg)
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                            .background(colors.surface)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = popupExt.name,
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surfaceMuted)
+                                .clickable { viewModel.closeExtensionPopup() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VectorIcons.CloseIcon,
+                                contentDescription = null,
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    ExtensionPopupWebView(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)),
+                        ext = popupExt,
+                        viewModel = viewModel
+                    )
+                }
             }
         }
 
@@ -327,6 +395,15 @@ fun ParrotBrowserScreen(
                 onClick = {
                     viewModel.setOverlay(
                         if (state.activeOverlay == BrowserOverlay.LIBRARY) BrowserOverlay.NONE else BrowserOverlay.LIBRARY
+                    )
+                }
+            )
+            ToolbarIconButton(
+                icon = VectorIcons.UserAccount,
+                active = state.activeOverlay == BrowserOverlay.PASSWORDS,
+                onClick = {
+                    viewModel.setOverlay(
+                        if (state.activeOverlay == BrowserOverlay.PASSWORDS) BrowserOverlay.NONE else BrowserOverlay.PASSWORDS
                     )
                 }
             )
@@ -473,6 +550,10 @@ private fun TabsOverlay(
 private fun ExtensionsOverlay(
     state: BrowserUiState,
     onPickFile: () -> Unit,
+    onPickFolder: () -> Unit,
+    onToggleDevMode: (Boolean) -> Unit,
+    onOpenPopup: (com.parrot.browser.ExtensionInfo) -> Unit,
+    onReloadExt: (com.parrot.browser.ExtensionInfo) -> Unit,
     onOpenChromeStore: () -> Unit,
     onOpenEdgeStore: () -> Unit,
     onToggleExt: (String, Boolean) -> Unit,
@@ -495,17 +576,32 @@ private fun ExtensionsOverlay(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Motor de Extensiones en Rust (CRX / ZIP)",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Extensiones de Parrot (Rust)",
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "AdDock integrada por defecto · MV2/MV3",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                ToggleRow(
+                    title = "Modo desarrollador",
+                    checked = state.developerMode,
+                    onCheckedChange = onToggleDevMode
                 )
-                Text(
-                    text = "Soporta Manifest V2 y V3 de Chrome y Microsoft Edge. Importa archivos .crx/.zip o descarga desde las tiendas.",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
+
                 FlatButton(
                     modifier = Modifier.fillMaxWidth(),
                     text = "Importar extensión (.crx o .zip)",
@@ -514,6 +610,18 @@ private fun ExtensionsOverlay(
                     fg = colors.primary,
                     onClick = onPickFile
                 )
+
+                if (state.developerMode) {
+                    FlatButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = "Cargar descomprimida (carpeta)",
+                        icon = VectorIcons.PuzzleExtension,
+                        bg = colors.secondarySoft,
+                        fg = colors.secondary,
+                        onClick = onPickFolder
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlatButton(
                         modifier = Modifier.weight(1f),
@@ -554,57 +662,299 @@ private fun ExtensionsOverlay(
             }
         } else {
             items(state.extensions, key = { it.id }) { ext ->
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(colors.surface)
                         .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${ext.name} v${ext.version}",
-                            color = colors.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${ext.name} v${ext.version}",
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "MV${ext.manifestVersion} · ${ext.contentScriptCount} script(s)",
+                                color = colors.textSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = ext.enabled,
+                            onCheckedChange = { onToggleExt(ext.id, it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.onPrimary,
+                                checkedTrackColor = colors.primary,
+                                uncheckedThumbColor = colors.textSecondary,
+                                uncheckedTrackColor = colors.surfaceMuted,
+                                uncheckedBorderColor = Color.Transparent
+                            )
                         )
+                    }
+
+                    if (state.developerMode) {
                         Text(
-                            text = "MV${ext.manifestVersion} · ${ext.contentScriptCount} script(s)",
+                            text = "ID: ${ext.id} · Permisos: ${ext.permissions.joinToString(", ").ifBlank { "ninguno" }}",
                             color = colors.textSecondary,
                             fontSize = 11.sp
                         )
                     }
-                    Switch(
-                        checked = ext.enabled,
-                        onCheckedChange = { onToggleExt(ext.id, it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onPrimary,
-                            checkedTrackColor = colors.primary,
-                            uncheckedThumbColor = colors.textSecondary,
-                            uncheckedTrackColor = colors.surfaceMuted,
-                            uncheckedBorderColor = Color.Transparent
-                        )
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.dangerSoft)
-                            .clickable { onRemoveExt(ext.id) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = VectorIcons.TrashBin,
-                            contentDescription = null,
-                            tint = colors.danger,
-                            modifier = Modifier.size(16.dp)
-                        )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (ext.popupPath != null) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Abrir panel",
+                                icon = VectorIcons.SettingsSliders,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = { onOpenPopup(ext) }
+                            )
+                        }
+                        if (state.developerMode) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Recargar",
+                                icon = VectorIcons.ReloadIcon,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { onReloadExt(ext) }
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.dangerSoft)
+                                .clickable { onRemoveExt(ext.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VectorIcons.TrashBin,
+                                contentDescription = null,
+                                tint = colors.danger,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PasswordsOverlay(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel
+) {
+    val colors = LocalParrotColors.current
+    val clipboard = LocalClipboardManager.current
+    var site by remember { mutableStateOf(state.activeTab.url.removePrefix("https://").removePrefix("http://").substringBefore("/")) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var revealedIds by remember { mutableStateOf(setOf<String>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Cuentas Conectadas",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                AccountRow(
+                    label = "Google (Sincronización / YouTube)",
+                    signedIn = state.accountStatus.googleSignedIn,
+                    onAction = { viewModel.navigateActiveTab("https://accounts.google.com") }
+                )
+                AccountRow(
+                    label = "Microsoft (Bing / Rewards)",
+                    signedIn = state.accountStatus.microsoftSignedIn,
+                    onAction = { viewModel.navigateActiveTab("https://rewards.bing.com") }
+                )
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Guardar nueva contraseña",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                BorderlessInputField(value = site, onValueChange = { site = it }, placeholder = "Sitio web (ej. google.com)")
+                BorderlessInputField(value = username, onValueChange = { username = it }, placeholder = "Usuario o correo")
+                BorderlessInputField(value = password, onValueChange = { password = it }, placeholder = "Contraseña", isPassword = true)
+                BorderlessInputField(value = note, onValueChange = { note = it }, placeholder = "Nota (opcional)")
+                FlatButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = "Guardar credencial",
+                    icon = VectorIcons.LockShield,
+                    bg = colors.primarySoft,
+                    fg = colors.primary,
+                    onClick = {
+                        viewModel.addCredential(site, username, password, note)
+                        username = ""
+                        password = ""
+                        note = ""
+                    }
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = "Bóveda de contraseñas (${state.credentials.size})",
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        if (state.credentials.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .padding(22.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No tienes contraseñas guardadas aún.",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        } else {
+            items(state.credentials, key = { it.id }) { cred ->
+                val revealed = revealedIds.contains(cred.id)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(cred.site, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(cred.username, color = colors.textSecondary, fontSize = 12.sp)
+                    Text(
+                        text = if (revealed) cred.password else "••••••••••••",
+                        color = colors.textPrimary,
+                        fontSize = 12.sp
+                    )
+                    if (cred.note.isNotBlank()) {
+                        Text(cred.note, color = colors.textSecondary, fontSize = 11.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlatButton(
+                            modifier = Modifier.weight(1f),
+                            text = "Autocompletar",
+                            icon = VectorIcons.CheckMark,
+                            bg = colors.primarySoft,
+                            fg = colors.primary,
+                            onClick = { viewModel.autofillCredential(cred) }
+                        )
+                        FlatButton(
+                            text = if (revealed) "Ocultar" else "Ver",
+                            icon = VectorIcons.LockShield,
+                            bg = colors.surfaceMuted,
+                            fg = colors.textPrimary,
+                            onClick = {
+                                revealedIds = if (revealed) revealedIds - cred.id else revealedIds + cred.id
+                            }
+                        )
+                        FlatButton(
+                            text = "Copiar",
+                            icon = VectorIcons.UserAccount,
+                            bg = colors.surfaceMuted,
+                            fg = colors.textPrimary,
+                            onClick = { clipboard.setText(AnnotatedString(cred.password)) }
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.dangerSoft)
+                                .clickable { viewModel.deleteCredential(cred.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VectorIcons.TrashBin,
+                                contentDescription = null,
+                                tint = colors.danger,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BorderlessInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    isPassword: Boolean = false
+) {
+    val colors = LocalParrotColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceMuted)
+            .padding(horizontal = 12.dp, vertical = 11.dp)
+    ) {
+        if (value.isEmpty()) {
+            Text(text = placeholder, color = colors.textSecondary, fontSize = 13.sp)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+            textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

@@ -129,4 +129,15 @@ mod jni_bridge {
         let out = serde_json::to_string(&bundle).unwrap_or_else(|_| "{}".to_string());
         ret_str(&mut env, out)
     }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_parrot_browser_RustCore_getExtensionPolyfill(
+        mut env: JNIEnv,
+        _class: JClass,
+        ext_id: JString,
+    ) -> jstring {
+        let id = get_str(&mut env, &ext_id);
+        let js = crate::extension_engine::public_polyfill_js(&id);
+        ret_str(&mut env, js)
+    }
 }

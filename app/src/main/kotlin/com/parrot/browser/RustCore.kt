@@ -12,4 +12,5 @@ object RustCore {
     external fun setExtensionEnabled(baseDir: String, extId: String, enabled: Boolean): Boolean
     external fun removeExtension(baseDir: String, extId: String): Boolean
     external fun getScriptsForUrl(baseDir: String, url: String, runAt: String): String
+    external fun getExtensionPolyfill(extId: String): String
 }
