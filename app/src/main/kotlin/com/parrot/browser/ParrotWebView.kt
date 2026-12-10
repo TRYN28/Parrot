@@ -295,17 +295,15 @@ fun ExtensionPopupWebView(
                     allowFileAccessFromFileURLs = true
                     allowUniversalAccessFromFileURLs = true
                 }
-                webViewClient = object : WebViewClient() {
-                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                        val poly = RustCore.getExtensionPolyfill(ext.id)
-                        if (poly.isNotBlank()) view?.evaluateJavascript(poly, null)
-                    }
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        val poly = RustCore.getExtensionPolyfill(ext.id)
-                        if (poly.isNotBlank()) view?.evaluateJavascript(poly, null)
-                    }
+                val rawHtml = runCatching { popupFile.readText() }.getOrDefault("<html><body>No encontrado</body></html>")
+                val polyfill = RustCore.getExtensionPolyfill(ext.id)
+                val injectedHtml = if (polyfill.isNotBlank() && rawHtml.contains("<head>")) {
+                    rawHtml.replaceFirst("<head>", "<head><script>$polyfill</script>")
+                } else {
+                    "<script>$polyfill</script>$rawHtml"
                 }
-                loadUrl("file://${popupFile.absolutePath}")
+                val baseDirUrl = "file://${popupFile.parentFile?.absolutePath ?: ext.rootDir}/"
+                loadDataWithBaseURL(baseDirUrl, injectedHtml, "text/html", "UTF-8", null)
             }
         }
     )

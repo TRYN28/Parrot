@@ -437,6 +437,26 @@ if(!window.__parrotExtInit){{
         resolve({{}});
       }});
       return p;
+    }},
+    sendNativeMessage:function(host,msg,cb){{
+      return new Promise(function(resolve,reject){{
+        try{{
+          if(window.ParrotExtBridge){{
+            var raw=window.ParrotExtBridge.sendNativeMessage(String(host||''),JSON.stringify(msg||{{}}));
+            var parsed=JSON.parse(raw||'{{}}');
+            if(cb)cb(parsed);
+            resolve(parsed);
+            return;
+          }}
+        }}catch(e){{
+          if(cb)cb({{ok:false,error:String(e)}});
+          reject(e);
+          return;
+        }}
+        var fallback={{ok:false,error:'Host nativo no disponible'}};
+        if(cb)cb(fallback);
+        resolve(fallback);
+      }});
     }}
   }};
   window.chrome.storage=window.chrome.storage||{{

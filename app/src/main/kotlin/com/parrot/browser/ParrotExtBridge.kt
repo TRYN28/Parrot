@@ -1,9 +1,14 @@
 package com.parrot.browser
 
+import android.app.DownloadManager
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class ParrotExtBridge(
     private val context: Context,
@@ -137,6 +142,211 @@ class ParrotExtBridge(
     @JavascriptInterface
     fun openTab(url: String) {
         viewModel.newTab(url)
+    }
+
+    @JavascriptInterface
+    fun sendNativeMessage(host: String, msgJson: String): String {
+        if (host != "com.addocks.bridge") {
+            return JSONObject().put("ok", false).put("error", "Host desconocido: $host").toString()
+        }
+        val req = runCatching { JSONObject(msgJson) }.getOrNull()
+            ?: return JSONObject().put("ok", false).put("error", "JSON inválido").toString()
+        val action = req.optString("action")
+        val videoUrl = req.optString("url")
+
+        return when (action) {
+            "formats" -> fetchYouTubeFormats(videoUrl)
+            "download" -> downloadYouTubeMedia(
+                url = videoUrl,
+                optionId = req.optString("optionId"),
+                upscaleMode = req.optString("upscaleMode", "none")
+            )
+            else -> JSONObject().put("ok", false).put("error", "Acción no soportada: $action").toString()
+        }
+    }
+
+    private fun extractYouTubeVideoId(url: String): String? {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        return when {
+            host == "youtu.be" -> uri.pathSegments.firstOrNull()
+            uri.path?.startsWith("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+            else -> uri.getQueryParameter("v")
+        }?.takeIf { it.isNotBlank() }
+    }
+
+    private fun queryInnertubePlayer(videoId: String): JSONObject? {
+        val endpoint = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        val payload = JSONObject().apply {
+            put("videoId", videoId)
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "ANDROID")
+                        .put("clientVersion", "19.09.37")
+                        .put("androidSdkVersion", 34)
+                        .put("hl", "es")
+                        .put("gl", "US")
+                )
+            )
+        }
+        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 12000
+            readTimeout = 15000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("User-Agent", "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip")
+        }
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        if (conn.responseCode !in 200..299) return null
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        return JSONObject(text)
+    }
+
+    private fun fetchYouTubeFormats(url: String): String {
+        val videoId = extractYouTubeVideoId(url)
+            ?: return JSONObject().put("ok", false).put("error", "URL de YouTube inválida").toString()
+
+        return runCatching {
+            val data = queryInnertubePlayer(videoId)
+                ?: error("No se pudo consultar el reproductor de YouTube")
+            val title = data.optJSONObject("videoDetails")?.optString("title", "Video") ?: "Video"
+            val streaming = data.optJSONObject("streamingData")
+                ?: error("No hay streams disponibles para este video")
+
+            val allFormats = mutableListOf<JSONObject>()
+            streaming.optJSONArray("formats")?.let { arr ->
+                for (i in 0 until arr.length()) allFormats.add(arr.getJSONObject(i))
+            }
+            streaming.optJSONArray("adaptiveFormats")?.let { arr ->
+                for (i in 0 until arr.length()) allFormats.add(arr.getJSONObject(i))
+            }
+
+            val heights = allFormats
+                .filter { it.has("url") && it.optInt("height", 0) > 0 }
+                .map { it.optInt("height") }
+                .distinct()
+                .sorted()
+
+            val videoOptions = JSONArray()
+            if (heights.isNotEmpty()) {
+                videoOptions.put(JSONObject().put("id", "video_min").put("label", "Video Mínima (${heights.first()}p)").put("height", heights.first()))
+                heights.forEach { h ->
+                    val label = when {
+                        h >= 2160 -> "${h}p (4K)"
+                        h >= 1440 -> "${h}p (2K)"
+                        h >= 1080 -> "${h}p (Full HD)"
+                        h >= 720 -> "${h}p (HD)"
+                        else -> "${h}p"
+                    }
+                    videoOptions.put(JSONObject().put("id", "video_$h").put("label", "Video $label").put("height", h))
+                }
+                videoOptions.put(JSONObject().put("id", "video_best").put("label", "Video Máxima (${heights.last()}p)").put("height", heights.last()))
+            } else {
+                videoOptions.put(JSONObject().put("id", "video_best").put("label", "Video MP4 Disponible").put("height", 720))
+            }
+
+            val audioOptions = JSONArray().apply {
+                put(JSONObject().put("id", "audio_min").put("label", "Audio Mínimo (M4A/Opus)"))
+                put(JSONObject().put("id", "audio_128").put("label", "Audio Estándar (128 kbps M4A)"))
+                put(JSONObject().put("id", "audio_320").put("label", "Audio Alta Calidad (Máximo Bitrate)"))
+                put(JSONObject().put("id", "audio_opus").put("label", "Audio Nativo Máximo (Opus/WebM)"))
+            }
+
+            JSONObject()
+                .put("ok", true)
+                .put("title", title)
+                .put("videoOptions", videoOptions)
+                .put("audioOptions", audioOptions)
+                .toString()
+        }.getOrElse { err ->
+            JSONObject().put("ok", false).put("error", err.message ?: "Error obteniendo formatos").toString()
+        }
+    }
+
+    private fun downloadYouTubeMedia(url: String, optionId: String, upscaleMode: String): String {
+        val videoId = extractYouTubeVideoId(url)
+            ?: return JSONObject().put("ok", false).put("error", "URL de YouTube inválida").toString()
+
+        return runCatching {
+            val data = queryInnertubePlayer(videoId)
+                ?: error("No se pudo conectar con YouTube")
+            val rawTitle = data.optJSONObject("videoDetails")?.optString("title", "AdDock_Media") ?: "AdDock_Media"
+            val safeTitle = rawTitle.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().take(60).ifBlank { "AdDock_Media" }
+            val streaming = data.optJSONObject("streamingData") ?: error("Sin streams disponibles")
+
+            val muxed = mutableListOf<JSONObject>()
+            streaming.optJSONArray("formats")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val f = arr.getJSONObject(i)
+                    if (f.has("url")) muxed.add(f)
+                }
+            }
+            val adaptive = mutableListOf<JSONObject>()
+            streaming.optJSONArray("adaptiveFormats")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val f = arr.getJSONObject(i)
+                    if (f.has("url")) adaptive.add(f)
+                }
+            }
+
+            val isAudio = optionId.startsWith("audio_")
+            val chosen: JSONObject
+            val ext: String
+            val mime: String
+
+            if (isAudio) {
+                val audioStreams = adaptive.filter { it.optString("mimeType").startsWith("audio/") }
+                    .sortedBy { it.optInt("bitrate", 0) }
+                if (audioStreams.isEmpty()) error("No se encontró flujo de audio directo")
+                chosen = when (optionId) {
+                    "audio_min" -> audioStreams.first()
+                    "audio_opus" -> audioStreams.lastOrNull { it.optString("mimeType").contains("webm") } ?: audioStreams.last()
+                    "audio_320" -> audioStreams.last()
+                    else -> audioStreams.lastOrNull { it.optString("mimeType").contains("mp4") } ?: audioStreams.last()
+                }
+                val mt = chosen.optString("mimeType")
+                ext = if (mt.contains("webm")) "webm" else "m4a"
+                mime = if (mt.contains("webm")) "audio/webm" else "audio/mp4"
+            } else {
+                val targetHeight = optionId.removePrefix("video_").toIntOrNull()
+                val combined = (muxed + adaptive.filter { it.optString("mimeType").startsWith("video/mp4") })
+                if (combined.isEmpty()) error("No se encontró flujo de video directo")
+                chosen = when {
+                    optionId == "video_min" -> muxed.minByOrNull { it.optInt("height", 9999) } ?: combined.first()
+                    optionId == "video_best" -> muxed.maxByOrNull { it.optInt("height", 0) } ?: combined.maxByOrNull { it.optInt("height", 0) }!!
+                    targetHeight != null -> muxed.firstOrNull { it.optInt("height") == targetHeight }
+                        ?: combined.minByOrNull { kotlin.math.abs(it.optInt("height", 720) - targetHeight) }!!
+                    else -> muxed.lastOrNull() ?: combined.first()
+                }
+                ext = "mp4"
+                mime = "video/mp4"
+            }
+
+            val streamUrl = chosen.getString("url")
+            val fileName = "${safeTitle}_${optionId}.$ext"
+            val req = DownloadManager.Request(Uri.parse(streamUrl)).apply {
+                setTitle(rawTitle)
+                setDescription("AdDock ($optionId)")
+                setMimeType(mime)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "AdDock/$fileName")
+            }
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(req)
+            viewModel.recordDownload(fileName, streamUrl)
+
+            JSONObject()
+                .put("ok", true)
+                .put("file", "Downloads/AdDock/$fileName")
+                .put("upscaleNote", if (upscaleMode != "none") "Descargado en Android" else "")
+                .toString()
+        }.getOrElse { err ->
+            JSONObject().put("ok", false).put("error", err.message ?: "Error en descarga").toString()
+        }
     }
 
     private fun parseIntPref(raw: String?): Int =
