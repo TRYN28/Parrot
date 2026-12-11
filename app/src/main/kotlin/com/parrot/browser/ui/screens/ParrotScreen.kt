@@ -115,6 +115,15 @@ fun ParrotBrowserScreen(
         }
     }
 
+    LaunchedEffect(omniboxFocused) {
+        if (omniboxFocused) {
+            kotlinx.coroutines.delay(50)
+            addressValue = addressValue.copy(
+                selection = TextRange(0, addressValue.text.length)
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()

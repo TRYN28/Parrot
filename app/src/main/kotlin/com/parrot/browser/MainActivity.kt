@@ -135,10 +135,8 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         val state = viewModel.uiState.value
         if (state.backgroundPlaybackEnabled || state.isInPipMode) {
-            viewModel.webViews[state.activeTabId]?.let { wv ->
-                wv.onResume()
-                wv.resumeTimers()
-            }
+            viewModel.ensureMediaResumedAfterTransition()
+            window.decorView.postDelayed({ viewModel.ensureMediaResumedAfterTransition() }, 250)
         }
     }
 
@@ -151,10 +149,8 @@ class MainActivity : ComponentActivity() {
         if (!isInPictureInPictureMode) {
             viewModel.restoreVideoFromPip()
         } else {
-            viewModel.webViews[viewModel.uiState.value.activeTabId]?.let { wv ->
-                wv.onResume()
-                wv.resumeTimers()
-            }
+            viewModel.ensureMediaResumedAfterTransition()
+            window.decorView.postDelayed({ viewModel.ensureMediaResumedAfterTransition() }, 300)
         }
     }
 

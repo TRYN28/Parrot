@@ -385,18 +385,35 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
               if (!window.__parrotPipSaved) {
                 window.__parrotPipSaved = {
                   el: v,
-                  style: v.getAttribute('style') || '',
-                  parent: v.parentElement,
-                  nextSibling: v.nextSibling
+                  style: v.getAttribute('style') || ''
                 };
               }
-              v.setAttribute('style', 'position:fixed !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; max-width:none !important; max-height:none !important; z-index:2147483647 !important; background:#000 !important; object-fit:contain !important; display:block !important; visibility:visible !important; opacity:1 !important;');
-              if (v.parentElement !== document.body && document.body) {
-                document.body.appendChild(v);
-              }
+              v.setAttribute('style', 'position:fixed !important; inset:0 !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; max-width:none !important; max-height:none !important; z-index:2147483647 !important; background:#000 !important; object-fit:contain !important; display:block !important; visibility:visible !important; opacity:1 !important;');
               if (wasPlaying) {
-                setTimeout(function(){ if (v.paused) { try { v.play(); } catch(e){} } }, 150);
-                setTimeout(function(){ if (v.paused) { try { v.play(); } catch(e){} } }, 450);
+                window.__parrotKeepPlaying = true;
+                [80, 220, 500, 900].forEach(function(ms){
+                  setTimeout(function(){
+                    if (window.__parrotKeepPlaying && v.paused && !v.ended) {
+                      try { v.play(); } catch(e){}
+                    }
+                  }, ms);
+                });
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
+    fun ensureMediaResumedAfterTransition() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        wv.onResume()
+        wv.resumeTimers()
+        val js = """
+            (function(){
+              var vids = Array.from(document.querySelectorAll('video,audio'));
+              var v = vids.find(function(x){ return !x.ended; });
+              if (v && v.paused && window.__parrotKeepPlaying !== false) {
+                try { v.play(); } catch(e){}
               }
             })();
         """.trimIndent()
@@ -407,18 +424,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val wv = webViews[_uiState.value.activeTabId] ?: return
         val js = """
             (function(){
+              window.__parrotKeepPlaying = false;
               var s = window.__parrotPipSaved;
               if (!s || !s.el) return;
               s.el.setAttribute('style', s.style);
-              if (s.parent) {
-                try {
-                  if (s.nextSibling && s.nextSibling.parentNode === s.parent) {
-                    s.parent.insertBefore(s.el, s.nextSibling);
-                  } else {
-                    s.parent.appendChild(s.el);
-                  }
-                } catch(e){}
-              }
               window.__parrotPipSaved = null;
             })();
         """.trimIndent()
