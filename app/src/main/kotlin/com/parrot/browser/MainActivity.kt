@@ -105,13 +105,17 @@ class MainActivity : ComponentActivity() {
     }
 
     fun enterMiniWindowPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         viewModel.prepareActiveVideoForPip()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        window.decorView.postDelayed({
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
                 .build()
-            runCatching { enterPictureInPictureMode(params) }
-        }
+            val ok = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
+            if (!ok) {
+                viewModel.restoreVideoFromPip()
+            }
+        }, 90)
     }
 
     override fun onUserLeaveHint() {

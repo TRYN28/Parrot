@@ -378,20 +378,47 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val wv = webViews[_uiState.value.activeTabId] ?: return
         val js = """
             (function(){
+              if (!HTMLMediaElement.prototype.__parrotPausePatched) {
+                HTMLMediaElement.prototype.__parrotPausePatched = true;
+                var origPause = HTMLMediaElement.prototype.pause;
+                HTMLMediaElement.prototype.pause = function() {
+                  if (window.__parrotLockPlayUntil && Date.now() < window.__parrotLockPlayUntil) {
+                    return;
+                  }
+                  return origPause.apply(this, arguments);
+                };
+              }
               var vids = Array.from(document.querySelectorAll('video'));
               var v = vids.find(function(x){ return !x.paused && !x.ended; }) || vids[0];
               if (!v) return;
               var wasPlaying = !v.paused && !v.ended;
+              if (wasPlaying) {
+                window.__parrotLockPlayUntil = Date.now() + 2500;
+                window.__parrotKeepPlaying = true;
+              }
               if (!window.__parrotPipSaved) {
+                var ancestors = [];
+                var p = v.parentElement;
+                while (p && p !== document.documentElement) {
+                  ancestors.push({ el: p, style: p.getAttribute('style') || '' });
+                  p = p.parentElement;
+                }
                 window.__parrotPipSaved = {
                   el: v,
-                  style: v.getAttribute('style') || ''
+                  style: v.getAttribute('style') || '',
+                  ancestors: ancestors
                 };
               }
-              v.setAttribute('style', 'position:fixed !important; inset:0 !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; max-width:none !important; max-height:none !important; z-index:2147483647 !important; background:#000 !important; object-fit:contain !important; display:block !important; visibility:visible !important; opacity:1 !important;');
+              // Unclip ancestors so position:fixed on video is relative to viewport, not a transformed container
+              window.__parrotPipSaved.ancestors.forEach(function(item){
+                item.el.style.setProperty('transform', 'none', 'important');
+                item.el.style.setProperty('contain', 'none', 'important');
+                item.el.style.setProperty('overflow', 'visible', 'important');
+                item.el.style.setProperty('z-index', '2147483646', 'important');
+              });
+              v.setAttribute('style', 'position:fixed !important; inset:0 !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; max-width:none !important; max-height:none !important; z-index:2147483647 !important; background:#000 !important; object-fit:contain !important; display:block !important; visibility:visible !important; opacity:1 !important; transform:none !important;');
               if (wasPlaying) {
-                window.__parrotKeepPlaying = true;
-                [80, 220, 500, 900].forEach(function(ms){
+                [100, 300, 600, 1000].forEach(function(ms){
                   setTimeout(function(){
                     if (window.__parrotKeepPlaying && v.paused && !v.ended) {
                       try { v.play(); } catch(e){}
@@ -425,9 +452,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val js = """
             (function(){
               window.__parrotKeepPlaying = false;
+              window.__parrotLockPlayUntil = 0;
               var s = window.__parrotPipSaved;
               if (!s || !s.el) return;
               s.el.setAttribute('style', s.style);
+              (s.ancestors || []).forEach(function(item){
+                try { item.el.setAttribute('style', item.style); } catch(e){}
+              });
               window.__parrotPipSaved = null;
             })();
         """.trimIndent()
