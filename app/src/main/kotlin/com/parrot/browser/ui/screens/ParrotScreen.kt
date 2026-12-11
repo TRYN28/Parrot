@@ -1837,6 +1837,17 @@ private fun SmallSquareIcon(
     }
 }
 
+private enum class SettingsSection(val title: String) {
+    HUB("Configuración"),
+    ACCOUNTS("Cuentas y contraseñas"),
+    SEARCH("Buscador y compatibilidad"),
+    REWARDS("Microsoft Rewards"),
+    APPEARANCE("Apariencia y tema"),
+    PRIVACY("Privacidad y seguridad"),
+    MEDIA("Multimedia y rendimiento"),
+    UPDATES("Información y actualizaciones")
+}
+
 @Composable
 private fun SettingsOverlay(
     state: BrowserUiState,
@@ -1847,403 +1858,498 @@ private fun SettingsOverlay(
 ) {
     val colors = LocalParrotColors.current
     val clipboard = LocalClipboardManager.current
+    var section by remember { mutableStateOf(SettingsSection.HUB) }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
-        ChromeSubScreenHeader(title = "Configuración", onBack = onBack)
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-        // Quick Page Tools
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Herramientas de Página",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Buscar en página",
-                        icon = VectorIcons.SearchLens,
-                        bg = colors.surfaceMuted,
-                        fg = colors.textPrimary,
-                        onClick = {
-                            viewModel.setOverlay(BrowserOverlay.NONE)
-                            viewModel.toggleFindBar()
-                        }
-                    )
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Modo Lectura",
-                        icon = VectorIcons.BookReader,
-                        bg = colors.surfaceMuted,
-                        fg = colors.textPrimary,
-                        onClick = {
-                            viewModel.setOverlay(BrowserOverlay.NONE)
-                            viewModel.openReaderMode()
-                        }
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Mini Ventana (PiP)",
-                        icon = VectorIcons.PipWindow,
-                        bg = colors.primarySoft,
-                        fg = colors.primary,
-                        onClick = {
-                            viewModel.setOverlay(BrowserOverlay.NONE)
-                            onRequestPip()
-                        }
-                    )
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Compartir",
-                        icon = VectorIcons.ShareIcon,
-                        bg = colors.surfaceMuted,
-                        fg = colors.textPrimary,
-                        onClick = onSharePage
-                    )
-                }
-                FlatButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    text = "Descargas",
-                    icon = VectorIcons.DownloadArrow,
-                    bg = colors.surfaceMuted,
-                    fg = colors.textPrimary,
-                    onClick = { viewModel.setOverlay(BrowserOverlay.DOWNLOADS) }
-                )
-            }
-        }
-
-        // Search Engine, User Agent & Text Zoom Dropdowns
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Buscador, Perfil y Lectura",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                SettingsDropdownRow(
-                    title = "Buscador predeterminado",
-                    selectedLabel = state.searchEngine.label,
-                    options = SearchEngine.entries.map { it to it.label },
-                    selectedOption = state.searchEngine,
-                    onSelect = viewModel::setSearchEngine
-                )
-                SettingsDropdownRow(
-                    title = "Perfil de navegador (Bing / Rewards)",
-                    selectedLabel = state.uaProfile.label,
-                    options = UserAgentProfile.entries.map { it to it.label },
-                    selectedOption = state.uaProfile,
-                    onSelect = viewModel::setUserAgentProfile
-                )
-                SettingsDropdownRow(
-                    title = "Zoom de texto",
-                    selectedLabel = "${state.textZoom}%",
-                    options = listOf(85, 100, 115, 130, 150).map { it to "$it%" },
-                    selectedOption = state.textZoom,
-                    onSelect = viewModel::setTextZoom
-                )
-            }
-        }
-
-        // Privacy & Backup
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Privacidad, Datos y Respaldo",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                ToggleRow(
-                    title = "Bloquear cookies de terceros",
-                    checked = state.blockThirdPartyCookies,
-                    onCheckedChange = viewModel::setBlockThirdPartyCookies
-                )
-                ToggleRow(
-                    title = "Enviar señal Do Not Track (DNT)",
-                    checked = state.doNotTrack,
-                    onCheckedChange = viewModel::setDoNotTrack
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Copiar respaldo JSON",
-                        icon = VectorIcons.BookmarkStar,
-                        bg = colors.primarySoft,
-                        fg = colors.primary,
-                        onClick = { clipboard.setText(AnnotatedString(viewModel.exportBackupJson())) }
-                    )
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Limpiar datos",
-                        icon = VectorIcons.TrashBin,
-                        bg = colors.dangerSoft,
-                        fg = colors.danger,
-                        onClick = viewModel::clearAllBrowsingData
-                    )
+        ChromeSubScreenHeader(
+            title = section.title,
+            onBack = {
+                if (section != SettingsSection.HUB) {
+                    section = SettingsSection.HUB
+                } else {
+                    onBack()
                 }
             }
-        }
+        )
 
-        // Google & Microsoft Accounts / Sync
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                (fadeIn(tween(200)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 18 })
+                    .togetherWith(fadeOut(tween(140)))
+            },
+            label = "settingsSubSection"
+        ) { activeSection ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Cuentas y Sincronización",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                AccountRow(
-                    label = "Cuenta de Google",
-                    signedIn = state.accountStatus.googleSignedIn,
-                    onAction = { viewModel.navigateActiveTab("https://accounts.google.com") }
-                )
-                AccountRow(
-                    label = "Cuenta de Microsoft (Bing / Rewards)",
-                    signedIn = state.accountStatus.microsoftSignedIn,
-                    onAction = { viewModel.navigateActiveTab("https://rewards.bing.com") }
-                )
-            }
-        }
+                when (activeSection) {
+                    SettingsSection.HUB -> {
+                        item {
+                            Text(
+                                text = "Tú y Parrot",
+                                color = colors.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.UserAccount,
+                                title = "Cuentas y contraseñas",
+                                subtitle = "Google, Microsoft y bóveda local (${state.credentials.size})",
+                                onClick = { section = SettingsSection.ACCOUNTS }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.BookmarkStar,
+                                title = "Microsoft Rewards",
+                                subtitle = if (state.rewardsAutoEnabled) "Automatización activa · ${state.rewardsDelaySeconds}s" else "Búsquedas automáticas y misiones diarias",
+                                onClick = { section = SettingsSection.REWARDS }
+                            )
+                        }
+                        item {
+                            Text(
+                                text = "Configuración básica",
+                                color = colors.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.SearchLens,
+                                title = "Buscador y compatibilidad",
+                                subtitle = "${state.searchEngine.label} · ${state.uaProfile.label} · ${state.textZoom}%",
+                                onClick = { section = SettingsSection.SEARCH }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = if (state.isDarkTheme) VectorIcons.MoonSoft else VectorIcons.SunSoft,
+                                title = "Apariencia y tema",
+                                subtitle = "Tema actual: ${state.themeMode.label}",
+                                onClick = { section = SettingsSection.APPEARANCE }
+                            )
+                        }
+                        item {
+                            Text(
+                                text = "Avanzada",
+                                color = colors.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.LockShield,
+                                title = "Privacidad y seguridad",
+                                subtitle = "Cookies, Do Not Track, respaldo y limpiar datos",
+                                onClick = { section = SettingsSection.PRIVACY }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.Headphones,
+                                title = "Multimedia y rendimiento",
+                                subtitle = "Segundo plano, Mini Ventana PiP, YouTube 60 FPS y AdBlock",
+                                onClick = { section = SettingsSection.MEDIA }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.DownloadArrow,
+                                title = "Información y actualizaciones",
+                                subtitle = if (state.availableUpdate != null) "Nueva versión v${state.availableUpdate.version} disponible" else "Versión v${viewModel.currentAppVersionName()}",
+                                onClick = { section = SettingsSection.UPDATES }
+                            )
+                        }
+                    }
 
-        // YouTube Performance & Rust AdBlock
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Rendimiento, YouTube y Multimedia",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                ToggleRow(
-                    title = "Escuchar en segundo plano (todas las webs)",
-                    checked = state.backgroundPlaybackEnabled,
-                    onCheckedChange = viewModel::setBackgroundPlaybackEnabled
-                )
-                ToggleRow(
-                    title = "Mini ventana automática al salir (PiP)",
-                    checked = state.autoPipOnLeave,
-                    onCheckedChange = viewModel::setAutoPipOnLeave
-                )
-                ToggleRow(
-                    title = "Aceleración por hardware (60 FPS YouTube)",
-                    checked = state.youtubeHwAccel,
-                    onCheckedChange = viewModel::setYoutubeHwAccel
-                )
-                ToggleRow(
-                    title = "Bloqueador de rastreadores en Rust",
-                    checked = state.adblockEnabled,
-                    onCheckedChange = viewModel::setAdblockEnabled
-                )
-            }
-        }
-
-        // Microsoft Rewards Automation Card
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Microsoft Rewards Automático",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                ToggleRow(
-                    title = "Activar automatización de Rewards",
-                    checked = state.rewardsAutoEnabled,
-                    onCheckedChange = viewModel::setRewardsAutoEnabled
-                )
-                ToggleRow(
-                    title = "Notificación diaria de nuevas misiones",
-                    checked = state.rewardsDailyNotifEnabled,
-                    onCheckedChange = viewModel::setRewardsDailyNotifEnabled
-                )
-                SettingsDropdownRow(
-                    title = "Búsquedas móviles (Edge Móvil)",
-                    selectedLabel = "${state.rewardsMobileSearches} búsquedas",
-                    options = listOf(0, 10, 20, 30).map { it to "$it búsquedas" },
-                    selectedOption = state.rewardsMobileSearches,
-                    onSelect = viewModel::setRewardsMobileSearches
-                )
-                SettingsDropdownRow(
-                    title = "Búsquedas PC (Edge Escritorio)",
-                    selectedLabel = "${state.rewardsDesktopSearches} búsquedas",
-                    options = listOf(0, 10, 20, 30).map { it to "$it búsquedas" },
-                    selectedOption = state.rewardsDesktopSearches,
-                    onSelect = viewModel::setRewardsDesktopSearches
-                )
-                SettingsDropdownRow(
-                    title = "Pausa entre cada búsqueda",
-                    selectedLabel = "${state.rewardsDelaySeconds} segundos",
-                    options = listOf(4, 6, 8, 12, 15).map { it to "$it segundos" },
-                    selectedOption = state.rewardsDelaySeconds,
-                    onSelect = viewModel::setRewardsDelaySeconds
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = if (state.rewardsRunningProgress != null) "Detener" else "Iniciar búsquedas",
-                        icon = if (state.rewardsRunningProgress != null) VectorIcons.CloseIcon else VectorIcons.SearchLens,
-                        bg = if (state.rewardsRunningProgress != null) colors.dangerSoft else colors.primarySoft,
-                        fg = if (state.rewardsRunningProgress != null) colors.danger else colors.primary,
-                        onClick = {
-                            if (state.rewardsRunningProgress != null) {
-                                viewModel.stopRewardsAutoSearch()
-                            } else {
-                                viewModel.startRewardsAutoSearch()
+                    SettingsSection.ACCOUNTS -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Cuentas y Sincronización", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                AccountRow(
+                                    label = "Cuenta de Google",
+                                    signedIn = state.accountStatus.googleSignedIn,
+                                    onAction = { viewModel.navigateActiveTab("https://accounts.google.com") }
+                                )
+                                AccountRow(
+                                    label = "Cuenta de Microsoft (Bing / Rewards)",
+                                    signedIn = state.accountStatus.microsoftSignedIn,
+                                    onAction = { viewModel.navigateActiveTab("https://rewards.bing.com") }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Abrir Gestor de contraseñas (${state.credentials.size})",
+                                    icon = VectorIcons.LockShield,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = { viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
+                                )
                             }
                         }
-                    )
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Reclamar tareas",
-                        icon = VectorIcons.CheckMark,
-                        bg = colors.secondarySoft,
-                        fg = colors.secondary,
-                        onClick = { viewModel.claimRewardsTasksNow() }
-                    )
-                }
-            }
-        }
-
-        // Theme Selector & Updates
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Actualizaciones de Parrot",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Versión instalada: v${viewModel.currentAppVersionName()}",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlatButton(
-                        modifier = Modifier.weight(1f),
-                        text = "Buscar actualizaciones",
-                        icon = VectorIcons.ReloadIcon,
-                        bg = colors.surfaceMuted,
-                        fg = colors.textPrimary,
-                        onClick = { viewModel.checkForUpdates(manual = true) }
-                    )
-                    val upd = state.availableUpdate
-                    if (upd != null) {
-                        FlatButton(
-                            modifier = Modifier.weight(1f),
-                            text = "Instalar v${upd.version}",
-                            icon = VectorIcons.DownloadArrow,
-                            bg = colors.primarySoft,
-                            fg = colors.primary,
-                            onClick = { viewModel.downloadAndInstallUpdate() }
-                        )
                     }
-                }
-            }
-        }
 
-        // Theme Selector
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Tema de Parrot",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        val selected = state.themeMode == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) colors.primarySoft else colors.surfaceMuted)
-                                .clickable { viewModel.setThemeMode(mode) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = mode.label,
-                                color = if (selected) colors.primary else colors.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                            )
+                    SettingsSection.SEARCH -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                SettingsDropdownRow(
+                                    title = "Buscador predeterminado",
+                                    selectedLabel = state.searchEngine.label,
+                                    options = SearchEngine.entries.map { it to it.label },
+                                    selectedOption = state.searchEngine,
+                                    onSelect = viewModel::setSearchEngine
+                                )
+                                SettingsDropdownRow(
+                                    title = "Perfil de navegador (Bing / Rewards)",
+                                    selectedLabel = state.uaProfile.label,
+                                    options = UserAgentProfile.entries.map { it to it.label },
+                                    selectedOption = state.uaProfile,
+                                    onSelect = viewModel::setUserAgentProfile
+                                )
+                                SettingsDropdownRow(
+                                    title = "Zoom de texto",
+                                    selectedLabel = "${state.textZoom}%",
+                                    options = listOf(85, 100, 115, 130, 150).map { it to "$it%" },
+                                    selectedOption = state.textZoom,
+                                    onSelect = viewModel::setTextZoom
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsSection.REWARDS -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ToggleRow(
+                                    title = "Activar automatización de Rewards",
+                                    checked = state.rewardsAutoEnabled,
+                                    onCheckedChange = viewModel::setRewardsAutoEnabled
+                                )
+                                ToggleRow(
+                                    title = "Notificación diaria de nuevas misiones",
+                                    checked = state.rewardsDailyNotifEnabled,
+                                    onCheckedChange = viewModel::setRewardsDailyNotifEnabled
+                                )
+                                SettingsDropdownRow(
+                                    title = "Búsquedas móviles (Edge Móvil)",
+                                    selectedLabel = "${state.rewardsMobileSearches} búsquedas",
+                                    options = listOf(0, 10, 20, 30).map { it to "$it búsquedas" },
+                                    selectedOption = state.rewardsMobileSearches,
+                                    onSelect = viewModel::setRewardsMobileSearches
+                                )
+                                SettingsDropdownRow(
+                                    title = "Búsquedas PC (Edge Escritorio)",
+                                    selectedLabel = "${state.rewardsDesktopSearches} búsquedas",
+                                    options = listOf(0, 10, 20, 30).map { it to "$it búsquedas" },
+                                    selectedOption = state.rewardsDesktopSearches,
+                                    onSelect = viewModel::setRewardsDesktopSearches
+                                )
+                                SettingsDropdownRow(
+                                    title = "Pausa entre cada búsqueda",
+                                    selectedLabel = "${state.rewardsDelaySeconds} segundos",
+                                    options = listOf(4, 6, 8, 12, 15).map { it to "$it segundos" },
+                                    selectedOption = state.rewardsDelaySeconds,
+                                    onSelect = viewModel::setRewardsDelaySeconds
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = if (state.rewardsRunningProgress != null) "Detener" else "Iniciar búsquedas",
+                                        icon = if (state.rewardsRunningProgress != null) VectorIcons.CloseIcon else VectorIcons.SearchLens,
+                                        bg = if (state.rewardsRunningProgress != null) colors.dangerSoft else colors.primarySoft,
+                                        fg = if (state.rewardsRunningProgress != null) colors.danger else colors.primary,
+                                        onClick = {
+                                            if (state.rewardsRunningProgress != null) {
+                                                viewModel.stopRewardsAutoSearch()
+                                            } else {
+                                                viewModel.startRewardsAutoSearch()
+                                            }
+                                        }
+                                    )
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Reclamar tareas",
+                                        icon = VectorIcons.CheckMark,
+                                        bg = colors.secondarySoft,
+                                        fg = colors.secondary,
+                                        onClick = { viewModel.claimRewardsTasksNow() }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSection.APPEARANCE -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Tema de Parrot", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                ThemeMode.entries.forEach { mode ->
+                                    val selected = state.themeMode == mode
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) colors.primarySoft else colors.surfaceMuted)
+                                            .clickable { viewModel.setThemeMode(mode) }
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            color = if (selected) colors.primary else colors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = VectorIcons.CheckMark,
+                                                contentDescription = null,
+                                                tint = colors.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSection.PRIVACY -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ToggleRow(
+                                    title = "Bloquear cookies de terceros",
+                                    checked = state.blockThirdPartyCookies,
+                                    onCheckedChange = viewModel::setBlockThirdPartyCookies
+                                )
+                                ToggleRow(
+                                    title = "Enviar señal Do Not Track (DNT)",
+                                    checked = state.doNotTrack,
+                                    onCheckedChange = viewModel::setDoNotTrack
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Copiar respaldo JSON",
+                                    icon = VectorIcons.BookmarkStar,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = { clipboard.setText(AnnotatedString(viewModel.exportBackupJson())) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Limpiar datos de navegación",
+                                    icon = VectorIcons.TrashBin,
+                                    bg = colors.dangerSoft,
+                                    fg = colors.danger,
+                                    onClick = viewModel::clearAllBrowsingData
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsSection.MEDIA -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ToggleRow(
+                                    title = "Escuchar en segundo plano (todas las webs)",
+                                    checked = state.backgroundPlaybackEnabled,
+                                    onCheckedChange = viewModel::setBackgroundPlaybackEnabled
+                                )
+                                ToggleRow(
+                                    title = "Mini ventana automática al salir (PiP)",
+                                    checked = state.autoPipOnLeave,
+                                    onCheckedChange = viewModel::setAutoPipOnLeave
+                                )
+                                ToggleRow(
+                                    title = "Aceleración por hardware (60 FPS YouTube)",
+                                    checked = state.youtubeHwAccel,
+                                    onCheckedChange = viewModel::setYoutubeHwAccel
+                                )
+                                ToggleRow(
+                                    title = "Bloqueador de rastreadores en Rust",
+                                    checked = state.adblockEnabled,
+                                    onCheckedChange = viewModel::setAdblockEnabled
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Mini Ventana",
+                                        icon = VectorIcons.PipWindow,
+                                        bg = colors.primarySoft,
+                                        fg = colors.primary,
+                                        onClick = {
+                                            viewModel.setOverlay(BrowserOverlay.NONE)
+                                            onRequestPip()
+                                        }
+                                    )
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Compartir",
+                                        icon = VectorIcons.ShareIcon,
+                                        bg = colors.surfaceMuted,
+                                        fg = colors.textPrimary,
+                                        onClick = onSharePage
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSection.UPDATES -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Parrot Navegador",
+                                    color = colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Versión instalada: v${viewModel.currentAppVersionName()}",
+                                    color = colors.textSecondary,
+                                    fontSize = 13.sp
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Buscar actualizaciones",
+                                    icon = VectorIcons.ReloadIcon,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.checkForUpdates(manual = true) }
+                                )
+                                val upd = state.availableUpdate
+                                if (upd != null) {
+                                    FlatButton(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        text = "Instalar v${upd.version}",
+                                        icon = VectorIcons.DownloadArrow,
+                                        bg = colors.primarySoft,
+                                        fg = colors.primary,
+                                        onClick = { viewModel.downloadAndInstallUpdate() }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SettingsHubRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceMuted),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = VectorIcons.ForwardArrow,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 
