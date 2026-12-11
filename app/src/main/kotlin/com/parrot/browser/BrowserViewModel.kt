@@ -1237,7 +1237,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         progress: Int? = null,
         isLoading: Boolean? = null,
         canGoBack: Boolean? = null,
-        canGoForward: Boolean? = null
+        canGoForward: Boolean? = null,
+        isAtTop: Boolean? = null
     ) {
         _uiState.update { state ->
             state.copy(
@@ -1249,7 +1250,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             progress = progress ?: t.progress,
                             isLoading = isLoading ?: t.isLoading,
                             canGoBack = canGoBack ?: t.canGoBack,
-                            canGoForward = canGoForward ?: t.canGoForward
+                            canGoForward = canGoForward ?: t.canGoForward,
+                            isAtTop = isAtTop ?: t.isAtTop
                         )
                     } else t
                 }

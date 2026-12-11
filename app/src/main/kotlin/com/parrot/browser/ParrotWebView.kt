@@ -110,6 +110,10 @@ fun createConfiguredWebView(
             viewModel.updateFindMatches(activeMatchOrdinal, numberOfMatches)
         }
 
+        setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            viewModel.updateTabProgress(tabId = tab.id, isAtTop = scrollY <= 2)
+        }
+
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = !tab.isIncognito

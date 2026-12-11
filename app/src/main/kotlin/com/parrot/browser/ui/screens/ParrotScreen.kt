@@ -47,16 +47,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +70,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -91,6 +98,9 @@ import com.parrot.browser.UserAgentProfile
 import com.parrot.browser.ui.icons.VectorIcons
 import com.parrot.browser.ui.theme.LocalParrotColors
 
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParrotBrowserScreen(
     state: BrowserUiState,
@@ -458,7 +468,7 @@ fun ParrotBrowserScreen(
                         )
                         val pct = state.updateDownloadProgress
                         Text(
-                            text = if (pct != null) "Descargando actualización ($pct%)..." else "Lista para descargar e instalar sin servidor propio.",
+                            text = if (pct != null) "Descargando actualización ($pct%)..." else "Actualización lista para descargar e instalar.",
                             color = colors.textSecondary,
                             fontSize = 11.sp
                         )
@@ -479,8 +489,61 @@ fun ParrotBrowserScreen(
             }
         }
 
-        // Main Content Area (WebView + Overlay)
-        Box(modifier = Modifier.weight(1f)) {
+        // Main Content Area (WebView + Pull-to-Refresh + Overlay)
+        val pullRefreshState = rememberPullToRefreshState()
+        val scope = rememberCoroutineScope()
+        var isPullRefreshing by remember { mutableStateOf(false) }
+
+        LaunchedEffect(activeTab.isLoading) {
+            if (!activeTab.isLoading && isPullRefreshing) {
+                isPullRefreshing = false
+                pullRefreshState.animateToHidden()
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .pointerInput(activeTab.id, activeTab.isAtTop, state.isInPipMode, state.activeOverlay) {
+                    if (state.isInPipMode || state.activeOverlay != BrowserOverlay.NONE) return@pointerInput
+                    awaitPointerEventScope {
+                        var startY = 0f
+                        var tracking = false
+                        var triggeredPull = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull() ?: continue
+                            if (change.pressed && !tracking) {
+                                startY = change.position.y
+                                tracking = true
+                                triggeredPull = false
+                            } else if (change.pressed && tracking) {
+                                val dy = change.position.y - startY
+                                if (activeTab.isAtTop && dy > 24f && !isPullRefreshing) {
+                                    triggeredPull = true
+                                    val fraction = ((dy - 24f) / 260f).coerceIn(0f, 1.35f)
+                                    scope.launch { pullRefreshState.snapTo(fraction) }
+                                } else if (triggeredPull && dy <= 0f) {
+                                    triggeredPull = false
+                                    scope.launch { pullRefreshState.animateToHidden() }
+                                }
+                            } else if (!change.pressed && tracking) {
+                                tracking = false
+                                if (triggeredPull) {
+                                    if (pullRefreshState.distanceFraction >= 1f) {
+                                        isPullRefreshing = true
+                                        scope.launch { pullRefreshState.animateToThreshold() }
+                                        viewModel.reload()
+                                    } else {
+                                        scope.launch { pullRefreshState.animateToHidden() }
+                                    }
+                                    triggeredPull = false
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
             key(activeTab.id) {
                 ParrotWebViewHost(
                     modifier = Modifier.fillMaxSize(),
@@ -489,6 +552,16 @@ fun ParrotBrowserScreen(
                     viewModel = viewModel,
                     onEnterFullscreen = onEnterFullscreen,
                     onExitFullscreen = onExitFullscreen
+                )
+            }
+
+            if (!state.isInPipMode && state.activeOverlay == BrowserOverlay.NONE) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = isPullRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = colors.surface,
+                    color = colors.primary
                 )
             }
 
@@ -1959,7 +2032,7 @@ private fun SettingsOverlay(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Versión instalada: v${viewModel.currentAppVersionName()} · Fuente: GitHub Releases",
+                    text = "Versión instalada: v${viewModel.currentAppVersionName()}",
                     color = colors.textSecondary,
                     fontSize = 12.sp
                 )

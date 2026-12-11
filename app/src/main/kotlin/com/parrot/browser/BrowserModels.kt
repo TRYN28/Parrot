@@ -52,7 +52,8 @@ data class BrowserTab(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val progress: Int = 100,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val isAtTop: Boolean = true
 )
 
 data class ExtensionInfo(
