@@ -447,6 +447,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         wv.evaluateJavascript(js, null)
     }
 
+    fun playActiveMediaNow() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        if (_uiState.value.backgroundPlaybackEnabled) {
+            ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
+        }
+        wv.onResume()
+        wv.resumeTimers()
+        val js = """
+            (function(){
+              window.__parrotKeepPlaying = true;
+              window.__parrotLockPlayUntil = Date.now() + 2000;
+              var vids = Array.from(document.querySelectorAll('video,audio'));
+              var v = vids.find(function(x){ return !x.ended; }) || vids[0];
+              if (v) {
+                try { v.muted = false; v.play(); } catch(e){}
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
     fun restoreVideoFromPip() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
         val js = """

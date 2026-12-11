@@ -1,7 +1,14 @@
 package com.parrot.browser
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +39,18 @@ class MainActivity : ComponentActivity() {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
+    companion object {
+        const val ACTION_PIP_PLAY = "com.parrot.browser.ACTION_PIP_PLAY"
+    }
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_PIP_PLAY) {
+                viewModel.playActiveMediaNow()
+            }
+        }
+    }
+
     private val extensionPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
             if (uri != null) {
@@ -53,6 +72,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(pipActionReceiver, IntentFilter(ACTION_PIP_PLAY), RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(pipActionReceiver, IntentFilter(ACTION_PIP_PLAY))
+        }
 
         intent?.dataString?.takeIf { it.startsWith("http") }?.let { initialUrl ->
             viewModel.navigateActiveTab(initialUrl)
@@ -104,12 +130,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipActionReceiver) }
+        super.onDestroy()
+    }
+
     fun enterMiniWindowPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         viewModel.prepareActiveVideoForPip()
         window.decorView.postDelayed({
+            val playIntent = PendingIntent.getBroadcast(
+                this,
+                101,
+                Intent(ACTION_PIP_PLAY).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val playAction = RemoteAction(
+                Icon.createWithResource(this, R.drawable.ic_pip_play),
+                "Reproducir",
+                "Reproducir video o música",
+                playIntent
+            )
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
+                .setActions(listOf(playAction))
                 .build()
             val ok = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
             if (!ok) {

@@ -99,11 +99,20 @@ class ParrotMediaService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val playIntent = Intent(MainActivity.ACTION_PIP_PLAY).setPackage(packageName)
+        val playPending = PendingIntent.getBroadcast(
+            this,
+            2,
+            playIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_parrot)
             .setContentTitle("Parrot · Segundo plano activo")
             .setContentText(title)
             .setContentIntent(openPending)
+            .addAction(R.drawable.ic_pip_play, "Reproducir", playPending)
             .addAction(0, "Detener", stopPending)
             .setOngoing(true)
             .setSilent(true)
