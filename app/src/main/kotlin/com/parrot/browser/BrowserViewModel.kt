@@ -99,11 +99,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     val webViews = mutableMapOf<String, WebView>()
 
+    private var lastAutoUpdateCheckMs: Long = 0L
+
     init {
         installBundledAdDockIfNeeded(application)
         refreshExtensions()
         refreshAccountStatus()
         checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdatesIfStale() {
+        val now = System.currentTimeMillis()
+        if (_uiState.value.availableUpdate == null && now - lastAutoUpdateCheckMs > 120_000L) {
+            checkForUpdates(manual = false)
+        }
     }
 
     fun currentAppVersionName(): String {
@@ -114,50 +123,62 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun checkForUpdates(manual: Boolean = false) {
+        lastAutoUpdateCheckMs = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val conn = URL("https://api.github.com/repos/TRYN28/Parrot/releases/latest")
-                    .openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.setRequestProperty("User-Agent", "Parrot-Android-Updater")
-                if (conn.responseCode !in 200..299) {
-                    error("HTTP ${conn.responseCode}")
-                }
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(text)
-                val tag = json.optString("tag_name").trim().removePrefix("v")
-                val body = json.optString("body", "")
-                val assets = json.optJSONArray("assets") ?: JSONArray()
-                var apkUrl = ""
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    val dl = a.optString("browser_download_url")
-                    if (dl.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = dl
-                        break
+            var attempt = 0
+            while (attempt < 2) {
+                val outcome = runCatching {
+                    val conn = URL("https://api.github.com/repos/TRYN28/Parrot/releases/latest")
+                        .openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 10000
+                    conn.setRequestProperty("Accept", "application/vnd.github+json")
+                    conn.setRequestProperty("User-Agent", "Parrot-Android-Updater")
+                    if (conn.responseCode !in 200..299) {
+                        error("HTTP ${conn.responseCode}")
                     }
-                }
-                Triple(tag, body, apkUrl)
-            }.onSuccess { (remoteVer, notes, apkUrl) ->
-                val localVer = currentAppVersionName()
-                if (apkUrl.isNotBlank() && isRemoteNewer(remoteVer, localVer)) {
-                    _uiState.update {
-                        it.copy(
-                            availableUpdate = AppUpdateInfo(remoteVer, notes, apkUrl),
-                            updateDismissed = false
-                        )
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(text)
+                    val tag = json.optString("tag_name").trim().removePrefix("v")
+                    val body = json.optString("body", "")
+                    val assets = json.optJSONArray("assets") ?: JSONArray()
+                    var apkUrl = ""
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        val dl = a.optString("browser_download_url")
+                        if (dl.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = dl
+                            break
+                        }
                     }
-                } else if (manual) {
-                    _uiState.update {
-                        it.copy(statusMessage = "Parrot ya está actualizado (v$localVer).")
-                    }
+                    Triple(tag, body, apkUrl)
                 }
-            }.onFailure {
-                if (manual) {
-                    _uiState.update {
-                        it.copy(statusMessage = "No se pudo comprobar actualizaciones ahora.")
+
+                if (outcome.isSuccess) {
+                    val (remoteVer, notes, apkUrl) = outcome.getOrThrow()
+                    val localVer = currentAppVersionName()
+                    if (apkUrl.isNotBlank() && isRemoteNewer(remoteVer, localVer)) {
+                        _uiState.update {
+                            it.copy(
+                                availableUpdate = AppUpdateInfo(remoteVer, notes, apkUrl),
+                                updateDismissed = false
+                            )
+                        }
+                    } else if (manual) {
+                        _uiState.update {
+                            it.copy(statusMessage = "Parrot ya está actualizado (v$localVer).")
+                        }
+                    }
+                    return@launch
+                } else {
+                    attempt++
+                    if (!manual && attempt < 2) {
+                        kotlinx.coroutines.delay(3000)
+                    } else if (manual) {
+                        _uiState.update {
+                            it.copy(statusMessage = "No se pudo comprobar actualizaciones ahora.")
+                        }
+                        return@launch
                     }
                 }
             }
