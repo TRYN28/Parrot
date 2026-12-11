@@ -818,13 +818,17 @@ private fun ChromeOverflowMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        containerColor = colors.surface
+        containerColor = colors.surface,
+        modifier = Modifier.width(276.dp)
     ) {
-        // Chrome's signature top 5-icon action row
+        // Chrome's signature top 5-icon action row (spacious phone touch targets)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.surfaceMuted)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -863,6 +867,13 @@ private fun ChromeOverflowMenu(
             label = "Nueva pestaña de incógnito",
             onClick = { onDismiss(); viewModel.newTab(isIncognito = true) }
         )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .height(1.dp)
+                .background(colors.surfaceMuted)
+        )
         ChromeMenuItem(
             icon = VectorIcons.PuzzleExtension,
             label = "Extensiones (${state.extensions.count { it.enabled }})",
@@ -888,6 +899,13 @@ private fun ChromeOverflowMenu(
             label = "Gestor de contraseñas",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
         )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .height(1.dp)
+                .background(colors.surfaceMuted)
+        )
         ChromeMenuItem(
             icon = VectorIcons.ShareIcon,
             label = "Compartir...",
@@ -909,6 +927,13 @@ private fun ChromeOverflowMenu(
             trailingCheck = activeTab.isDesktop,
             onClick = { onDismiss(); viewModel.toggleDesktopForActiveTab() }
         )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .height(1.dp)
+                .background(colors.surfaceMuted)
+        )
         ChromeMenuItem(
             icon = VectorIcons.SettingsSliders,
             label = "Configuración",
@@ -926,9 +951,12 @@ private fun ChromeMenuItem(
 ) {
     val colors = LocalParrotColors.current
     DropdownMenuItem(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         text = {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -937,13 +965,13 @@ private fun ChromeMenuItem(
                         imageVector = icon,
                         contentDescription = null,
                         tint = colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
                     Text(
                         text = label,
                         color = colors.textPrimary,
-                        fontSize = 14.sp
+                        fontSize = 15.sp
                     )
                 }
                 if (trailingCheck) {
@@ -952,7 +980,7 @@ private fun ChromeMenuItem(
                         imageVector = VectorIcons.CheckMark,
                         contentDescription = null,
                         tint = colors.primary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -2261,10 +2289,10 @@ private fun FlatButton(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -2272,13 +2300,13 @@ private fun FlatButton(
             imageVector = icon,
             contentDescription = null,
             tint = fg,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(17.dp)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(7.dp))
         Text(
             text = text,
             color = fg,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

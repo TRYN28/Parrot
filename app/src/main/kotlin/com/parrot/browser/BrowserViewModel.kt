@@ -270,7 +270,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun installBundledAdDockIfNeeded(app: Application) {
         val targetDir = File(extensionsDir, "addocks_ext")
         val metaFile = File(targetDir, "parrot_meta.json")
-        if (metaFile.exists()) return
+        val mobileMarker = File(targetDir, ".mobile_v2")
+        if (metaFile.exists() && mobileMarker.exists()) return
 
         runCatching {
             copyAssetDir(app, "default_extensions/addocks_ext", targetDir)
@@ -280,6 +281,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 put("content_root", targetDir.absolutePath)
             }
             metaFile.writeText(meta.toString())
+            mobileMarker.writeText("1")
 
             // Seed AdDock default settings into shared extension storage
             val extPrefs = app.getSharedPreferences("parrot_ext_addocks_ext_local", Context.MODE_PRIVATE)
