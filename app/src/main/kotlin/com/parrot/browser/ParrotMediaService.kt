@@ -15,29 +15,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.widget.RemoteViews
 
 class ParrotMediaService : Service() {
 
     private var mediaSession: MediaSession? = null
-    private val tickerHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var fullTitle: String = "Reproducción en segundo plano"
     private var currentPlaying: Boolean = true
     private var currentMuted: Boolean = false
     private var currentRepeat: Boolean = false
-    private var scrollOffset: Int = 0
-
-    private val tickerRunnable = object : Runnable {
-        override fun run() {
-            if (currentPlaying && fullTitle.length > 20) {
-                val padded = "$fullTitle   •   "
-                scrollOffset = (scrollOffset + 1) % padded.length
-                val doubled = padded + padded
-                val windowText = doubled.substring(scrollOffset, (scrollOffset + 24).coerceAtMost(doubled.length))
-                pushNotificationUpdate(windowText)
-                tickerHandler.postDelayed(this, 380L)
-            }
-        }
-    }
 
     companion object {
         const val CHANNEL_ID = "parrot_media_channel"
@@ -117,7 +104,7 @@ class ParrotMediaService : Service() {
     }
 
     override fun onDestroy() {
-        tickerHandler.removeCallbacks(tickerRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         if (instance === this) instance = null
         mediaSession?.release()
         mediaSession = null
@@ -127,7 +114,7 @@ class ParrotMediaService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                tickerHandler.removeCallbacks(tickerRunnable)
+                mainHandler.removeCallbacksAndMessages(null)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -143,10 +130,8 @@ class ParrotMediaService : Service() {
                 currentPlaying = isPlaying
                 currentMuted = isMuted
                 currentRepeat = isRepeat
-                scrollOffset = 0
                 updateMediaSessionState(title, isPlaying)
                 startForeground(NOTIF_ID, buildMediaNotification(title, isPlaying, isMuted, isRepeat))
-                restartTickerIfNeeded()
             }
         }
         return START_STICKY
@@ -158,23 +143,16 @@ class ParrotMediaService : Service() {
         isMuted: Boolean,
         isRepeat: Boolean
     ) {
-        tickerHandler.post {
+        mainHandler.post {
             val clean = title.takeIf { it.isNotBlank() } ?: fullTitle
-            val titleChanged = clean != fullTitle
+            if (clean == fullTitle && isPlaying == currentPlaying && isMuted == currentMuted && isRepeat == currentRepeat) {
+                return@post
+            }
             fullTitle = clean
             currentPlaying = isPlaying
             currentMuted = isMuted
             currentRepeat = isRepeat
-            if (titleChanged) scrollOffset = 0
             pushNotificationUpdate(fullTitle)
-            restartTickerIfNeeded()
-        }
-    }
-
-    private fun restartTickerIfNeeded() {
-        tickerHandler.removeCallbacks(tickerRunnable)
-        if (currentPlaying && fullTitle.length > 20) {
-            tickerHandler.postDelayed(tickerRunnable, 650L)
         }
     }
 
@@ -298,7 +276,13 @@ class ParrotMediaService : Service() {
             append(if (isRepeat) "Repetición" else "Auto")
         }
 
-        val mediaStyle = Notification.MediaStyle()
+        val customView = RemoteViews(packageName, R.layout.notification_media_marquee).apply {
+            setTextViewText(R.id.notif_song_title, title)
+            setBoolean(R.id.notif_song_title, "setSelected", true)
+            setTextViewText(R.id.notif_song_status, statusLine)
+        }
+
+        val mediaStyle = Notification.DecoratedMediaCustomViewStyle()
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
@@ -307,6 +291,8 @@ class ParrotMediaService : Service() {
             .setContentTitle(title)
             .setContentText(statusLine)
             .setContentIntent(openPending)
+            .setCustomContentView(customView)
+            .setCustomBigContentView(customView)
             .setStyle(mediaStyle)
             .addAction(prevAction)
             .addAction(playPauseAction)
