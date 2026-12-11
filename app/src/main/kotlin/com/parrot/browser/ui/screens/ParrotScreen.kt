@@ -2,6 +2,22 @@ package com.parrot.browser.ui.screens
 
 import android.view.View
 import android.webkit.WebChromeClient
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,10 +69,12 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,12 +105,14 @@ fun ParrotBrowserScreen(
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val activeTab = state.activeTab
-    var addressText by remember(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+    var addressValue by remember(activeTab.id) { mutableStateOf(TextFieldValue(activeTab.url)) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var chromeMenuExpanded by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeTab.url) {
-        addressText = activeTab.url
+    LaunchedEffect(activeTab.url, activeTab.id) {
+        if (!omniboxFocused) {
+            addressValue = TextFieldValue(activeTab.url)
+        }
     }
 
     Column(
@@ -151,8 +171,8 @@ fun ParrotBrowserScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 BasicTextField(
-                    value = addressText,
-                    onValueChange = { addressText = it },
+                    value = addressValue,
+                    onValueChange = { addressValue = it },
                     singleLine = true,
                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
                     cursorBrush = SolidColor(colors.primary),
@@ -161,14 +181,22 @@ fun ParrotBrowserScreen(
                         onGo = {
                             focusManager.clearFocus()
                             omniboxFocused = false
-                            viewModel.navigateActiveTab(addressText)
+                            viewModel.navigateActiveTab(addressValue.text)
                         }
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .onFocusChanged { omniboxFocused = it.isFocused }
+                        .onFocusChanged { fs ->
+                            val wasFocused = omniboxFocused
+                            omniboxFocused = fs.isFocused
+                            if (fs.isFocused && !wasFocused) {
+                                addressValue = addressValue.copy(
+                                    selection = TextRange(0, addressValue.text.length)
+                                )
+                            }
+                        }
                 )
-                if (omniboxFocused && addressText.isNotEmpty()) {
+                if (omniboxFocused && addressValue.text.isNotEmpty()) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = VectorIcons.CloseIcon,
@@ -176,7 +204,7 @@ fun ParrotBrowserScreen(
                         tint = colors.textSecondary,
                         modifier = Modifier
                             .size(16.dp)
-                            .clickable { addressText = "" }
+                            .clickable { addressValue = TextFieldValue("") }
                     )
                 }
             }
@@ -235,8 +263,17 @@ fun ParrotBrowserScreen(
             }
         }
 
-        // Solid flat loading bar (no gradient)
-        if (activeTab.isLoading && activeTab.progress < 100) {
+        // Solid flat loading bar (animated smoothly)
+        val animatedProgress by animateFloatAsState(
+            targetValue = (activeTab.progress / 100f).coerceIn(0.05f, 1f),
+            animationSpec = tween(180),
+            label = "loadProgress"
+        )
+        AnimatedVisibility(
+            visible = activeTab.isLoading && activeTab.progress < 100,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(200))
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -245,62 +282,72 @@ fun ParrotBrowserScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(fraction = (activeTab.progress / 100f).coerceIn(0.05f, 1f))
+                        .fillMaxWidth(fraction = animatedProgress)
                         .height(2.5.dp)
                         .background(colors.primary)
                 )
             }
         }
 
-        // Omnibox live suggestions (bookmarks + history)
-        if (omniboxFocused && addressText.isNotBlank() && addressText != activeTab.url) {
-            val q = addressText.trim().lowercase()
-            val suggestions = (state.bookmarks.map { it.title to it.url } +
+        // Omnibox live suggestions (bookmarks + history) with Motion expand
+        val q = addressValue.text.trim().lowercase()
+        val suggestions = if (omniboxFocused && q.isNotEmpty() && addressValue.text != activeTab.url) {
+            (state.bookmarks.map { it.title to it.url } +
                 state.history.map { it.title to it.url })
                 .distinctBy { it.second }
                 .filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
                 .take(4)
-            if (suggestions.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surface)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    suggestions.forEach { (title, url) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.surfaceMuted)
-                                .clickable {
-                                    focusManager.clearFocus()
-                                    omniboxFocused = false
-                                    viewModel.navigateActiveTab(url)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = VectorIcons.SearchLens,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(title, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(url, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            emptyList()
+        }
+        AnimatedVisibility(
+            visible = suggestions.isNotEmpty(),
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(tween(160)) + fadeOut()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                suggestions.forEach { (title, url) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surfaceMuted)
+                            .clickable {
+                                focusManager.clearFocus()
+                                omniboxFocused = false
+                                viewModel.navigateActiveTab(url)
                             }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = VectorIcons.SearchLens,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(url, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         }
 
-        // Find in Page bar
-        if (state.findBarVisible) {
+        // Find in Page bar with Motion expand
+        AnimatedVisibility(
+            visible = state.findBarVisible,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(tween(160)) + fadeOut()
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -346,8 +393,12 @@ fun ParrotBrowserScreen(
         }
         } // end !isInPipMode top bars
 
-        // Status message banner
-        if (state.statusMessage != null) {
+        // Status message banner with Motion
+        AnimatedVisibility(
+            visible = state.statusMessage != null,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(tween(180)) + fadeOut()
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -357,7 +408,7 @@ fun ParrotBrowserScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = state.statusMessage,
+                    text = state.statusMessage.orEmpty(),
                     color = colors.textPrimary,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
@@ -386,7 +437,15 @@ fun ParrotBrowserScreen(
                 )
             }
 
-            when (state.activeOverlay) {
+            AnimatedContent(
+                targetState = state.activeOverlay,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 14 })
+                        .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(150)) { it / 18 })
+                },
+                label = "overlayMotion"
+            ) { overlay ->
+            when (overlay) {
                 BrowserOverlay.NONE -> {}
                 BrowserOverlay.TABS -> TabsOverlay(
                     state = state,
@@ -440,17 +499,37 @@ fun ParrotBrowserScreen(
                     onRequestPip = onRequestPip
                 )
             }
+            }
 
-            // Floating Mini-Window (top small) + Headphones Background Audio (bottom) buttons
-            if (!state.isInPipMode &&
+            // Floating Mini-Window (top small) + Headphones (bottom) ONLY on media/music sites
+            val showMediaControls = !state.isInPipMode &&
                 state.activeOverlay == BrowserOverlay.NONE &&
                 state.readerArticle == null &&
-                state.activePopupExt == null
+                state.activePopupExt == null &&
+                viewModel.isMediaSiteUrl(activeTab.url)
+
+            val headphonesBg by animateColorAsState(
+                targetValue = if (state.backgroundPlaybackEnabled) colors.primary else colors.surface.copy(alpha = 0.94f),
+                animationSpec = tween(220),
+                label = "headphonesBg"
+            )
+            val headphonesFg by animateColorAsState(
+                targetValue = if (state.backgroundPlaybackEnabled) colors.onPrimary else colors.textPrimary,
+                animationSpec = tween(220),
+                label = "headphonesFg"
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 18.dp)
             ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showMediaControls,
+                    enter = fadeIn(tween(220)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
+                    exit = fadeOut(tween(160)) + scaleOut(tween(160))
+                ) {
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -475,19 +554,18 @@ fun ParrotBrowserScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                if (state.backgroundPlaybackEnabled) colors.primary else colors.surface.copy(alpha = 0.94f)
-                            )
+                            .background(headphonesBg)
                             .clickable { viewModel.activateBackgroundAudioNow() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = VectorIcons.Headphones,
                             contentDescription = null,
-                            tint = if (state.backgroundPlaybackEnabled) colors.onPrimary else colors.textPrimary,
+                            tint = headphonesFg,
                             modifier = Modifier.size(22.dp)
                         )
                     }
+                }
                 }
             }
 

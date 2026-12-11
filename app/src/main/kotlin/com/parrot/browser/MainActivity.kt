@@ -121,13 +121,24 @@ class MainActivity : ComponentActivity() {
             ParrotMediaService.start(this, state.activeTab.title)
         }
         val url = state.activeTab.url.lowercase()
-        val isMediaSite = url.contains("youtube.com/watch") ||
+        val isAutoPipMedia = url.contains("youtube.com/watch") ||
             url.contains("youtu.be/") ||
             url.contains("youtube.com/shorts") ||
             url.contains("twitch.tv") ||
             url.contains("vimeo.com")
-        if (state.autoPipOnLeave && isMediaSite && state.activeOverlay == BrowserOverlay.NONE) {
+        if (state.autoPipOnLeave && isAutoPipMedia && state.activeOverlay == BrowserOverlay.NONE) {
             enterMiniWindowPip()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        val state = viewModel.uiState.value
+        if (state.backgroundPlaybackEnabled || state.isInPipMode) {
+            viewModel.webViews[state.activeTabId]?.let { wv ->
+                wv.onResume()
+                wv.resumeTimers()
+            }
         }
     }
 
@@ -137,6 +148,14 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setInPipMode(isInPictureInPictureMode)
+        if (!isInPictureInPictureMode) {
+            viewModel.restoreVideoFromPip()
+        } else {
+            viewModel.webViews[viewModel.uiState.value.activeTabId]?.let { wv ->
+                wv.onResume()
+                wv.resumeTimers()
+            }
+        }
     }
 
     private fun enterFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {

@@ -379,13 +379,71 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val js = """
             (function(){
               var vids = Array.from(document.querySelectorAll('video'));
-              var playing = vids.find(function(v){ return !v.paused && !v.ended; }) || vids[0];
-              if (playing) {
-                try { playing.scrollIntoView({block:'center', inline:'center'}); } catch(e){}
+              var v = vids.find(function(x){ return !x.paused && !x.ended; }) || vids[0];
+              if (!v) return;
+              var wasPlaying = !v.paused && !v.ended;
+              if (!window.__parrotPipSaved) {
+                window.__parrotPipSaved = {
+                  el: v,
+                  style: v.getAttribute('style') || '',
+                  parent: v.parentElement,
+                  nextSibling: v.nextSibling
+                };
+              }
+              v.setAttribute('style', 'position:fixed !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; max-width:none !important; max-height:none !important; z-index:2147483647 !important; background:#000 !important; object-fit:contain !important; display:block !important; visibility:visible !important; opacity:1 !important;');
+              if (v.parentElement !== document.body && document.body) {
+                document.body.appendChild(v);
+              }
+              if (wasPlaying) {
+                setTimeout(function(){ if (v.paused) { try { v.play(); } catch(e){} } }, 150);
+                setTimeout(function(){ if (v.paused) { try { v.play(); } catch(e){} } }, 450);
               }
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
+    }
+
+    fun restoreVideoFromPip() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val js = """
+            (function(){
+              var s = window.__parrotPipSaved;
+              if (!s || !s.el) return;
+              s.el.setAttribute('style', s.style);
+              if (s.parent) {
+                try {
+                  if (s.nextSibling && s.nextSibling.parentNode === s.parent) {
+                    s.parent.insertBefore(s.el, s.nextSibling);
+                  } else {
+                    s.parent.appendChild(s.el);
+                  }
+                } catch(e){}
+              }
+              window.__parrotPipSaved = null;
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
+    fun isMediaSiteUrl(url: String): Boolean {
+        val u = url.lowercase()
+        return u.contains("youtube.com") ||
+            u.contains("youtu.be") ||
+            u.contains("music.youtube") ||
+            u.contains("spotify.com") ||
+            u.contains("deezer.com") ||
+            u.contains("soundcloud.com") ||
+            u.contains("twitch.tv") ||
+            u.contains("vimeo.com") ||
+            u.contains("kick.com") ||
+            u.contains("dailymotion.com") ||
+            u.contains("tidal.com") ||
+            u.contains("bandcamp.com") ||
+            u.contains("mixcloud.com") ||
+            u.contains("music.apple.com") ||
+            u.contains("music.amazon") ||
+            u.contains("bilibili.com") ||
+            u.contains("tiktok.com")
     }
 
     fun setTextZoom(zoom: Int) {

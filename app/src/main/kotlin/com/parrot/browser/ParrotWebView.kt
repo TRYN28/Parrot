@@ -292,7 +292,7 @@ private fun injectBackgroundMediaSpoof(webView: WebView?) {
             Object.defineProperty(document, 'webkitVisibilityState', { get: function(){ return 'visible'; }, configurable: true });
           } catch(e){}
           var blockEvt = function(e){ e.stopImmediatePropagation(); };
-          ['visibilitychange','webkitvisibilitychange','pagehide'].forEach(function(ev){
+          ['visibilitychange','webkitvisibilitychange','pagehide','blur'].forEach(function(ev){
             window.addEventListener(ev, blockEvt, true);
             document.addEventListener(ev, blockEvt, true);
           });
