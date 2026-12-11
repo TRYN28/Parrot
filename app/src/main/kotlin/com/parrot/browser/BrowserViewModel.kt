@@ -337,6 +337,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(backgroundPlaybackEnabled = enabled) }
         if (!enabled) {
             ParrotMediaService.stop(getApplication())
+        } else {
+            ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
+        }
+    }
+
+    fun activateBackgroundAudioNow() {
+        val next = !_uiState.value.backgroundPlaybackEnabled
+        setBackgroundPlaybackEnabled(next)
+        if (next) {
+            val wv = webViews[_uiState.value.activeTabId]
+            wv?.evaluateJavascript(
+                """
+                (function(){
+                  var m = Array.from(document.querySelectorAll('video,audio'));
+                  var active = m.find(function(x){ return !x.ended; });
+                  if (active && active.paused) { try { active.play(); } catch(e){} }
+                })();
+                """.trimIndent(),
+                null
+            )
+            _uiState.update {
+                it.copy(statusMessage = "Segundo plano activado: puedes salir de Parrot y la música seguirá.")
+            }
+        } else {
+            _uiState.update { it.copy(statusMessage = "Reproducción en segundo plano desactivada.") }
         }
     }
 

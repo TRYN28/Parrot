@@ -399,6 +399,7 @@ fun ParrotBrowserScreen(
                 )
                 BrowserOverlay.EXTENSIONS -> ExtensionsOverlay(
                     state = state,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
                     onPickFile = onPickExtensionFile,
                     onPickFolder = onPickUnpackedFolder,
                     onToggleDevMode = viewModel::setDeveloperMode,
@@ -415,25 +416,79 @@ fun ParrotBrowserScreen(
                 )
                 BrowserOverlay.LIBRARY -> LibraryOverlay(
                     state = state,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
                     onOpenUrl = viewModel::navigateActiveTab,
                     onBookmarkCurrent = viewModel::toggleBookmarkCurrent,
                     onClearHistory = viewModel::clearHistory
                 )
                 BrowserOverlay.PASSWORDS -> PasswordsOverlay(
                     state = state,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) }
                 )
                 BrowserOverlay.DOWNLOADS -> DownloadsOverlay(
                     state = state,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
                     onOpenUrl = viewModel::navigateActiveTab,
                     onClearDownloads = viewModel::clearDownloads
                 )
                 BrowserOverlay.SETTINGS -> SettingsOverlay(
                     state = state,
                     viewModel = viewModel,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
                     onSharePage = { viewModel.shareCurrentPage(context) },
                     onRequestPip = onRequestPip
                 )
+            }
+
+            // Floating Mini-Window (top small) + Headphones Background Audio (bottom) buttons
+            if (!state.isInPipMode &&
+                state.activeOverlay == BrowserOverlay.NONE &&
+                state.readerArticle == null &&
+                state.activePopupExt == null
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Small Mini-Window (PiP) button above Headphones
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(colors.surface.copy(alpha = 0.94f))
+                            .clickable(onClick = onRequestPip),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VectorIcons.PipWindow,
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    // Headphones button for Background Audio Playback
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(
+                                if (state.backgroundPlaybackEnabled) colors.primary else colors.surface.copy(alpha = 0.94f)
+                            )
+                            .clickable { viewModel.activateBackgroundAudioNow() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VectorIcons.Headphones,
+                            contentDescription = null,
+                            tint = if (state.backgroundPlaybackEnabled) colors.onPrimary else colors.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
 
             // Reader Mode Overlay
@@ -845,8 +900,47 @@ private fun TabsOverlay(
 }
 
 @Composable
+private fun ChromeSubScreenHeader(
+    title: String,
+    onBack: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surface)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceMuted)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = VectorIcons.BackArrow,
+                contentDescription = null,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
 private fun ExtensionsOverlay(
     state: BrowserUiState,
+    onBack: () -> Unit,
     onPickFile: () -> Unit,
     onPickFolder: () -> Unit,
     onToggleDevMode: (Boolean) -> Unit,
@@ -858,13 +952,13 @@ private fun ExtensionsOverlay(
     onRemoveExt: (String) -> Unit
 ) {
     val colors = LocalParrotColors.current
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(title = "Extensiones", onBack = onBack)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         item {
             Column(
                 modifier = Modifier
@@ -1047,12 +1141,14 @@ private fun ExtensionsOverlay(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun PasswordsOverlay(
     state: BrowserUiState,
-    viewModel: BrowserViewModel
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit
 ) {
     val colors = LocalParrotColors.current
     val clipboard = LocalClipboardManager.current
@@ -1062,13 +1158,13 @@ private fun PasswordsOverlay(
     var note by remember { mutableStateOf("") }
     var revealedIds by remember { mutableStateOf(setOf<String>()) }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(title = "Gestor de contraseñas", onBack = onBack)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         item {
             Column(
                 modifier = Modifier
@@ -1224,6 +1320,7 @@ private fun PasswordsOverlay(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1259,18 +1356,19 @@ private fun BorderlessInputField(
 @Composable
 private fun LibraryOverlay(
     state: BrowserUiState,
+    onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onBookmarkCurrent: () -> Unit,
     onClearHistory: () -> Unit
 ) {
     val colors = LocalParrotColors.current
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(title = "Marcadores e Historial", onBack = onBack)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlatButton(
@@ -1360,22 +1458,24 @@ private fun LibraryOverlay(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun DownloadsOverlay(
     state: BrowserUiState,
+    onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onClearDownloads: () -> Unit
 ) {
     val colors = LocalParrotColors.current
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(title = "Descargas", onBack = onBack)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1442,6 +1542,7 @@ private fun DownloadsOverlay(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1467,19 +1568,20 @@ private fun SmallSquareIcon(
 private fun SettingsOverlay(
     state: BrowserUiState,
     viewModel: BrowserViewModel,
+    onBack: () -> Unit,
     onSharePage: () -> Unit,
     onRequestPip: () -> Unit
 ) {
     val colors = LocalParrotColors.current
     val clipboard = LocalClipboardManager.current
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(title = "Configuración", onBack = onBack)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         // Quick Page Tools
         item {
             Column(
@@ -1749,6 +1851,7 @@ private fun SettingsOverlay(
                 }
             }
         }
+    }
     }
 }
 

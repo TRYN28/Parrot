@@ -276,4 +276,26 @@ object VectorIcons {
             }
         }.build()
     }
+
+    val Headphones: ImageVector by lazy {
+        ImageVector.Builder("Headphones", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Headband arc
+                moveTo(4f, 14f)
+                lineTo(4f, 11.5f)
+                arcTo(8f, 8f, 0f, true, true, 20f, 11.5f)
+                lineTo(20f, 14f)
+                // Left earcup
+                moveTo(4f, 13f); lineTo(6.5f, 13f); lineTo(7.5f, 14f); lineTo(7.5f, 18.5f); lineTo(6.5f, 19.5f); lineTo(4.5f, 19.5f); lineTo(3.5f, 18.5f); lineTo(3.5f, 14f); close()
+                // Right earcup
+                moveTo(17.5f, 13f); lineTo(20f, 13f); lineTo(20.5f, 14f); lineTo(20.5f, 18.5f); lineTo(19.5f, 19.5f); lineTo(17.5f, 19.5f); lineTo(16.5f, 18.5f); lineTo(16.5f, 14f); close()
+            }
+        }.build()
+    }
 }

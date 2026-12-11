@@ -60,6 +60,19 @@ fun ParrotWebViewHost(
     )
 }
 
+class ParrotBackgroundWebView(
+    context: Context,
+    private val keepAliveInBackground: () -> Boolean
+) : WebView(context) {
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground() && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 fun createConfiguredWebView(
     context: Context,
@@ -69,7 +82,10 @@ fun createConfiguredWebView(
     onEnterFullscreen: (View, WebChromeClient.CustomViewCallback) -> Unit,
     onExitFullscreen: () -> Unit
 ): WebView {
-    return WebView(context).apply {
+    return ParrotBackgroundWebView(
+        context = context,
+        keepAliveInBackground = { viewModel.uiState.value.backgroundPlaybackEnabled }
+    ).apply {
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
