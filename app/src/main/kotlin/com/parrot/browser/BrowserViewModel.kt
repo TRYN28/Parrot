@@ -3,6 +3,9 @@ package com.parrot.browser
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.webkit.CookieManager
@@ -33,6 +36,7 @@ data class BrowserUiState(
     val backgroundPlaybackEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
     val isInPipMode: Boolean = false,
+    val isPipPlaying: Boolean = true,
     val developerMode: Boolean = false,
     val textZoom: Int = 100,
     val blockThirdPartyCookies: Boolean = false,
@@ -376,26 +380,38 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun prepareActiveVideoForPip() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
+        requestMediaAudioFocus()
+        if (_uiState.value.backgroundPlaybackEnabled) {
+            ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
+        }
         val js = """
             (function(){
               if (!HTMLMediaElement.prototype.__parrotPausePatched) {
                 HTMLMediaElement.prototype.__parrotPausePatched = true;
                 var origPause = HTMLMediaElement.prototype.pause;
                 HTMLMediaElement.prototype.pause = function() {
-                  if (window.__parrotLockPlayUntil && Date.now() < window.__parrotLockPlayUntil) {
+                  if (window.__parrotKeepPlaying && !window.__parrotAllowPause) {
                     return;
                   }
                   return origPause.apply(this, arguments);
                 };
               }
+              if (!window.__parrotWatchdog) {
+                window.__parrotWatchdog = setInterval(function(){
+                  if (!window.__parrotKeepPlaying) return;
+                  var vids = Array.from(document.querySelectorAll('video,audio'));
+                  var active = vids.find(function(x){ return !x.ended; });
+                  if (active && active.paused) {
+                    try { active.play(); } catch(e){}
+                  }
+                }, 600);
+              }
               var vids = Array.from(document.querySelectorAll('video'));
               var v = vids.find(function(x){ return !x.paused && !x.ended; }) || vids[0];
               if (!v) return;
               var wasPlaying = !v.paused && !v.ended;
-              if (wasPlaying) {
-                window.__parrotLockPlayUntil = Date.now() + 2500;
-                window.__parrotKeepPlaying = true;
-              }
+              window.__parrotAllowPause = false;
+              window.__parrotKeepPlaying = wasPlaying;
               if (!window.__parrotPipSaved) {
                 var ancestors = [];
                 var p = v.parentElement;
@@ -409,7 +425,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                   ancestors: ancestors
                 };
               }
-              // Unclip ancestors so position:fixed on video is relative to viewport, not a transformed container
               window.__parrotPipSaved.ancestors.forEach(function(item){
                 item.el.style.setProperty('transform', 'none', 'important');
                 item.el.style.setProperty('contain', 'none', 'important');
@@ -418,7 +433,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
               });
               v.setAttribute('style', 'position:fixed !important; inset:0 !important; top:0 !important; left:0 !important; width:100vw !important; height:100vh !important; max-width:none !important; max-height:none !important; z-index:2147483647 !important; background:#000 !important; object-fit:contain !important; display:block !important; visibility:visible !important; opacity:1 !important; transform:none !important;');
               if (wasPlaying) {
-                [100, 300, 600, 1000].forEach(function(ms){
+                [100, 300, 600, 1200].forEach(function(ms){
                   setTimeout(function(){
                     if (window.__parrotKeepPlaying && v.paused && !v.ended) {
                       try { v.play(); } catch(e){}
@@ -429,6 +444,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
+        _uiState.update { it.copy(isPipPlaying = true) }
+    }
+
+    private fun requestMediaAudioFocus() {
+        runCatching {
+            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .build()
+            am.requestAudioFocus(req)
+        }
     }
 
     fun ensureMediaResumedAfterTransition() {
@@ -437,9 +468,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         wv.resumeTimers()
         val js = """
             (function(){
+              if (!window.__parrotKeepPlaying) return;
               var vids = Array.from(document.querySelectorAll('video,audio'));
               var v = vids.find(function(x){ return !x.ended; });
-              if (v && v.paused && window.__parrotKeepPlaying !== false) {
+              if (v && v.paused) {
                 try { v.play(); } catch(e){}
               }
             })();
@@ -449,6 +481,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun playActiveMediaNow() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
+        requestMediaAudioFocus()
         if (_uiState.value.backgroundPlaybackEnabled) {
             ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
         }
@@ -456,8 +489,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         wv.resumeTimers()
         val js = """
             (function(){
+              if (!HTMLMediaElement.prototype.__parrotPausePatched) {
+                HTMLMediaElement.prototype.__parrotPausePatched = true;
+                var origPause = HTMLMediaElement.prototype.pause;
+                HTMLMediaElement.prototype.pause = function() {
+                  if (window.__parrotKeepPlaying && !window.__parrotAllowPause) {
+                    return;
+                  }
+                  return origPause.apply(this, arguments);
+                };
+              }
+              if (!window.__parrotWatchdog) {
+                window.__parrotWatchdog = setInterval(function(){
+                  if (!window.__parrotKeepPlaying) return;
+                  var vids = Array.from(document.querySelectorAll('video,audio'));
+                  var active = vids.find(function(x){ return !x.ended; });
+                  if (active && active.paused) {
+                    try { active.play(); } catch(e){}
+                  }
+                }, 600);
+              }
+              window.__parrotAllowPause = false;
               window.__parrotKeepPlaying = true;
-              window.__parrotLockPlayUntil = Date.now() + 2000;
               var vids = Array.from(document.querySelectorAll('video,audio'));
               var v = vids.find(function(x){ return !x.ended; }) || vids[0];
               if (v) {
@@ -466,14 +519,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
+        _uiState.update { it.copy(isPipPlaying = true) }
+    }
+
+    fun pauseActiveMediaNow() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val js = """
+            (function(){
+              window.__parrotKeepPlaying = false;
+              window.__parrotAllowPause = true;
+              var vids = Array.from(document.querySelectorAll('video,audio'));
+              vids.forEach(function(v){
+                try { v.pause(); } catch(e){}
+              });
+              setTimeout(function(){ window.__parrotAllowPause = false; }, 300);
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        _uiState.update { it.copy(isPipPlaying = false) }
     }
 
     fun restoreVideoFromPip() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
         val js = """
             (function(){
-              window.__parrotKeepPlaying = false;
-              window.__parrotLockPlayUntil = 0;
               var s = window.__parrotPipSaved;
               if (!s || !s.el) return;
               s.el.setAttribute('style', s.style);

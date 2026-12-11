@@ -41,12 +41,39 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_PIP_PLAY = "com.parrot.browser.ACTION_PIP_PLAY"
+        const val ACTION_PIP_TOGGLE = "com.parrot.browser.ACTION_PIP_TOGGLE"
+        const val ACTION_PIP_BG_ONLY = "com.parrot.browser.ACTION_PIP_BG_ONLY"
     }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_PIP_PLAY) {
-                viewModel.playActiveMediaNow()
+            when (intent?.action) {
+                ACTION_PIP_PLAY -> {
+                    viewModel.playActiveMediaNow()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+                        setPictureInPictureParams(buildPipParams(isPlaying = true))
+                    }
+                }
+                ACTION_PIP_TOGGLE -> {
+                    val currentlyPlaying = viewModel.uiState.value.isPipPlaying
+                    if (currentlyPlaying) {
+                        viewModel.pauseActiveMediaNow()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+                            setPictureInPictureParams(buildPipParams(isPlaying = false))
+                        }
+                    } else {
+                        viewModel.playActiveMediaNow()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+                            setPictureInPictureParams(buildPipParams(isPlaying = true))
+                        }
+                    }
+                }
+                ACTION_PIP_BG_ONLY -> {
+                    viewModel.setBackgroundPlaybackEnabled(true)
+                    viewModel.playActiveMediaNow()
+                    viewModel.restoreVideoFromPip()
+                    moveTaskToBack(true)
+                }
             }
         }
     }
@@ -73,11 +100,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PIP_PLAY)
+            addAction(ACTION_PIP_TOGGLE)
+            addAction(ACTION_PIP_BG_ONLY)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(pipActionReceiver, IntentFilter(ACTION_PIP_PLAY), RECEIVER_NOT_EXPORTED)
+            registerReceiver(pipActionReceiver, filter, RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("DEPRECATION")
-            registerReceiver(pipActionReceiver, IntentFilter(ACTION_PIP_PLAY))
+            registerReceiver(pipActionReceiver, filter)
         }
 
         intent?.dataString?.takeIf { it.startsWith("http") }?.let { initialUrl ->
@@ -135,26 +167,47 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun buildPipParams(isPlaying: Boolean): PictureInPictureParams {
+        val toggleIntent = PendingIntent.getBroadcast(
+            this,
+            101,
+            Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val toggleAction = RemoteAction(
+            Icon.createWithResource(
+                this,
+                if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+            ),
+            if (isPlaying) "Pausar" else "Reproducir",
+            if (isPlaying) "Pausar reproducción" else "Reproducir video o música",
+            toggleIntent
+        )
+
+        val bgIntent = PendingIntent.getBroadcast(
+            this,
+            102,
+            Intent(ACTION_PIP_BG_ONLY).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val bgAction = RemoteAction(
+            Icon.createWithResource(this, R.drawable.ic_pip_headphones),
+            "Segundo plano",
+            "Cerrar mini ventana y seguir escuchando en segundo plano",
+            bgIntent
+        )
+
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(listOf(toggleAction, bgAction))
+            .build()
+    }
+
     fun enterMiniWindowPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         viewModel.prepareActiveVideoForPip()
         window.decorView.postDelayed({
-            val playIntent = PendingIntent.getBroadcast(
-                this,
-                101,
-                Intent(ACTION_PIP_PLAY).setPackage(packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val playAction = RemoteAction(
-                Icon.createWithResource(this, R.drawable.ic_pip_play),
-                "Reproducir",
-                "Reproducir video o música",
-                playIntent
-            )
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .setActions(listOf(playAction))
-                .build()
+            val params = buildPipParams(isPlaying = viewModel.uiState.value.isPipPlaying)
             val ok = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
             if (!ok) {
                 viewModel.restoreVideoFromPip()
