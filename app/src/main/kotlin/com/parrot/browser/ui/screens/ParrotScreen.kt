@@ -443,6 +443,40 @@ fun ParrotBrowserScreen(
             }
         }
 
+        // Rewards Automation Live Progress Banner
+        AnimatedVisibility(
+            visible = state.rewardsRunningProgress != null,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(tween(180)) + fadeOut()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.warningSoft)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = state.rewardsRunningProgress.orEmpty(),
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                FlatButton(
+                    text = "Detener",
+                    icon = VectorIcons.CloseIcon,
+                    bg = colors.dangerSoft,
+                    fg = colors.danger,
+                    onClick = { viewModel.stopRewardsAutoSearch() }
+                )
+            }
+        }
+
         // GitHub Releases Auto-Update Banner
         val pendingUpdate = state.availableUpdate
         AnimatedVisibility(
@@ -898,6 +932,11 @@ private fun ChromeOverflowMenu(
             icon = VectorIcons.UserAccount,
             label = "Gestor de contraseñas",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.BookmarkStar,
+            label = "Microsoft Rewards (Auto)",
+            onClick = { onDismiss(); viewModel.startRewardsAutoSearch() }
         )
         Box(
             modifier = Modifier
@@ -2040,6 +2079,80 @@ private fun SettingsOverlay(
                     checked = state.adblockEnabled,
                     onCheckedChange = viewModel::setAdblockEnabled
                 )
+            }
+        }
+
+        // Microsoft Rewards Automation Card
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Microsoft Rewards Automático",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                ToggleRow(
+                    title = "Activar automatización de Rewards",
+                    checked = state.rewardsAutoEnabled,
+                    onCheckedChange = viewModel::setRewardsAutoEnabled
+                )
+                ToggleRow(
+                    title = "Notificación diaria de nuevas misiones",
+                    checked = state.rewardsDailyNotifEnabled,
+                    onCheckedChange = viewModel::setRewardsDailyNotifEnabled
+                )
+                SettingsDropdownRow(
+                    title = "Búsquedas móviles (Edge Móvil)",
+                    selectedLabel = "${state.rewardsMobileSearches} búsquedas",
+                    options = listOf(0, 10, 20, 30).map { it to "$it búsquedas" },
+                    selectedOption = state.rewardsMobileSearches,
+                    onSelect = viewModel::setRewardsMobileSearches
+                )
+                SettingsDropdownRow(
+                    title = "Búsquedas PC (Edge Escritorio)",
+                    selectedLabel = "${state.rewardsDesktopSearches} búsquedas",
+                    options = listOf(0, 10, 20, 30).map { it to "$it búsquedas" },
+                    selectedOption = state.rewardsDesktopSearches,
+                    onSelect = viewModel::setRewardsDesktopSearches
+                )
+                SettingsDropdownRow(
+                    title = "Pausa entre cada búsqueda",
+                    selectedLabel = "${state.rewardsDelaySeconds} segundos",
+                    options = listOf(4, 6, 8, 12, 15).map { it to "$it segundos" },
+                    selectedOption = state.rewardsDelaySeconds,
+                    onSelect = viewModel::setRewardsDelaySeconds
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = if (state.rewardsRunningProgress != null) "Detener" else "Iniciar búsquedas",
+                        icon = if (state.rewardsRunningProgress != null) VectorIcons.CloseIcon else VectorIcons.SearchLens,
+                        bg = if (state.rewardsRunningProgress != null) colors.dangerSoft else colors.primarySoft,
+                        fg = if (state.rewardsRunningProgress != null) colors.danger else colors.primary,
+                        onClick = {
+                            if (state.rewardsRunningProgress != null) {
+                                viewModel.stopRewardsAutoSearch()
+                            } else {
+                                viewModel.startRewardsAutoSearch()
+                            }
+                        }
+                    )
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Reclamar tareas",
+                        icon = VectorIcons.CheckMark,
+                        bg = colors.secondarySoft,
+                        fg = colors.secondary,
+                        onClick = { viewModel.claimRewardsTasksNow() }
+                    )
+                }
             }
         }
 

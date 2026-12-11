@@ -17,6 +17,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,7 +69,13 @@ data class BrowserUiState(
     val activePopupExt: ExtensionInfo? = null,
     val availableUpdate: AppUpdateInfo? = null,
     val updateDownloadProgress: Int? = null,
-    val updateDismissed: Boolean = false
+    val updateDismissed: Boolean = false,
+    val rewardsAutoEnabled: Boolean = false,
+    val rewardsDailyNotifEnabled: Boolean = true,
+    val rewardsMobileSearches: Int = 20,
+    val rewardsDesktopSearches: Int = 10,
+    val rewardsDelaySeconds: Int = 8,
+    val rewardsRunningProgress: String? = null
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -100,12 +108,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val webViews = mutableMapOf<String, WebView>()
 
     private var lastAutoUpdateCheckMs: Long = 0L
+    private var rewardsJob: Job? = null
 
     init {
         installBundledAdDockIfNeeded(application)
         refreshExtensions()
         refreshAccountStatus()
         checkForUpdates(manual = false)
+        RewardsReminderReceiver.scheduleDaily(application, _uiState.value.rewardsDailyNotifEnabled)
     }
 
     fun checkForUpdatesIfStale() {
@@ -333,6 +343,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val textZoom = prefs.getInt("text_zoom", 100)
         val block3p = prefs.getBoolean("block_3p_cookies", false)
         val dnt = prefs.getBoolean("do_not_track", true)
+        val rwAuto = prefs.getBoolean("rewards_auto", false)
+        val rwNotif = prefs.getBoolean("rewards_notif", true)
+        val rwMobile = prefs.getInt("rewards_mobile_count", 20)
+        val rwDesktop = prefs.getInt("rewards_desktop_count", 10)
+        val rwDelay = prefs.getInt("rewards_delay_sec", 8)
         val savedBookmarks = loadBookmarks()
         val savedCreds = loadCredentials()
 
@@ -348,6 +363,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             textZoom = textZoom,
             blockThirdPartyCookies = block3p,
             doNotTrack = dnt,
+            rewardsAutoEnabled = rwAuto,
+            rewardsDailyNotifEnabled = rwNotif,
+            rewardsMobileSearches = rwMobile,
+            rewardsDesktopSearches = rwDesktop,
+            rewardsDelaySeconds = rwDelay,
             tabs = listOf(
                 BrowserTab(
                     id = "tab-1",
@@ -899,6 +919,152 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setDoNotTrack(enabled: Boolean) {
         prefs.edit().putBoolean("do_not_track", enabled).apply()
         _uiState.update { it.copy(doNotTrack = enabled) }
+    }
+
+    fun setRewardsAutoEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("rewards_auto", enabled).apply()
+        _uiState.update { it.copy(rewardsAutoEnabled = enabled) }
+    }
+
+    fun setRewardsDailyNotifEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("rewards_notif", enabled).apply()
+        _uiState.update { it.copy(rewardsDailyNotifEnabled = enabled) }
+        RewardsReminderReceiver.scheduleDaily(getApplication(), enabled)
+    }
+
+    fun setRewardsMobileSearches(count: Int) {
+        prefs.edit().putInt("rewards_mobile_count", count).apply()
+        _uiState.update { it.copy(rewardsMobileSearches = count) }
+    }
+
+    fun setRewardsDesktopSearches(count: Int) {
+        prefs.edit().putInt("rewards_desktop_count", count).apply()
+        _uiState.update { it.copy(rewardsDesktopSearches = count) }
+    }
+
+    fun setRewardsDelaySeconds(sec: Int) {
+        prefs.edit().putInt("rewards_delay_sec", sec).apply()
+        _uiState.update { it.copy(rewardsDelaySeconds = sec) }
+    }
+
+    fun startRewardsAutoSearch() {
+        if (rewardsJob?.isActive == true) return
+        val s = _uiState.value
+        val totalMobile = s.rewardsMobileSearches
+        val totalDesktop = s.rewardsDesktopSearches
+        val total = totalMobile + totalDesktop
+        if (total <= 0) return
+
+        val topics = listOf(
+            "clima hoy", "noticias tecnologia", "recetas rapidas", "resultados futbol",
+            "historia del cine", "astronomia planetas", "musica pop 2026", "cursos gratis programacion",
+            "mejores libros", "consejos productividad", "energia solar", "viajes baratos",
+            "receta pasta casera", "idiomas faciles", "fotografia nocturna", "salud y sueno",
+            "economia mundial", "robots inteligentes", "arquitectura moderna", "juegos indie",
+            "cafe especialidad", "ejercicios en casa", "cuidado plantas", "peliculas estreno",
+            "inventos recientes", "curiosidades ciencia", "museos famosos", "arte digital",
+            "parques nacionales", "receta pan artesanal", "teclado mecanico", "monitores 4k",
+            "baterias estado solido", "telescopio espacial", "oceanos profundos", "aves exoticas"
+        ).shuffled()
+
+        _uiState.update { it.copy(activeOverlay = BrowserOverlay.NONE) }
+        val tabId = _uiState.value.activeTabId
+        val delayMs = (s.rewardsDelaySeconds.coerceAtLeast(3)) * 1000L
+
+        rewardsJob = viewModelScope.launch(Dispatchers.Main) {
+            var done = 0
+            // 1. Mobile searches with Edge Mobile UA
+            if (totalMobile > 0) {
+                webViews[tabId]?.settings?.userAgentString = UserAgentProfile.EDGE_MOBILE.ua
+                for (i in 0 until totalMobile) {
+                    done++
+                    val q = "${topics[done % topics.size]} ${(100..999).random()}"
+                    _uiState.update { it.copy(rewardsRunningProgress = "Rewards Móvil ($done/$total): $q") }
+                    val url = RustCore.resolveInput(q, SearchEngine.BING.key)
+                    webViews[tabId]?.loadUrl(url)
+                    delay(delayMs)
+                }
+            }
+            // 2. Desktop searches with Edge Desktop UA
+            if (totalDesktop > 0) {
+                webViews[tabId]?.settings?.userAgentString = UserAgentProfile.EDGE_DESKTOP.ua
+                for (i in 0 until totalDesktop) {
+                    done++
+                    val q = "${topics[done % topics.size]} ${(100..999).random()}"
+                    _uiState.update { it.copy(rewardsRunningProgress = "Rewards PC ($done/$total): $q") }
+                    val url = RustCore.resolveInput(q, SearchEngine.BING.key)
+                    webViews[tabId]?.loadUrl(url)
+                    delay(delayMs)
+                }
+                // Restore user's configured UA
+                webViews[tabId]?.settings?.userAgentString = _uiState.value.uaProfile.ua
+            }
+
+            // 3. Open Rewards dashboard & claim available cards
+            _uiState.update { it.copy(rewardsRunningProgress = "Abriendo Rewards para reclamar tareas...") }
+            webViews[tabId]?.loadUrl("https://rewards.bing.com")
+            delay(3500)
+            claimRewardsTasksOnCurrentPage()
+            _uiState.update {
+                it.copy(
+                    rewardsRunningProgress = null,
+                    statusMessage = "Rewards completado: $total búsquedas y reclamo de tareas ejecutado."
+                )
+            }
+        }
+    }
+
+    fun stopRewardsAutoSearch() {
+        rewardsJob?.cancel()
+        rewardsJob = null
+        val tabId = _uiState.value.activeTabId
+        webViews[tabId]?.settings?.userAgentString = _uiState.value.uaProfile.ua
+        _uiState.update {
+            it.copy(
+                rewardsRunningProgress = null,
+                statusMessage = "Automatización de Rewards detenida."
+            )
+        }
+    }
+
+    fun claimRewardsTasksNow() {
+        val tabId = _uiState.value.activeTabId
+        val curUrl = _uiState.value.activeTab.url
+        _uiState.update { it.copy(activeOverlay = BrowserOverlay.NONE) }
+        if (!curUrl.contains("rewards.bing.com")) {
+            viewModelScope.launch(Dispatchers.Main) {
+                webViews[tabId]?.loadUrl("https://rewards.bing.com")
+                delay(3500)
+                claimRewardsTasksOnCurrentPage()
+            }
+        } else {
+            claimRewardsTasksOnCurrentPage()
+        }
+    }
+
+    private fun claimRewardsTasksOnCurrentPage() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val js = """
+            (function(){
+              var clicked = 0;
+              var cards = Array.from(document.querySelectorAll('a.ds-card-sec, mee-card a, [data-bi-id*="daily" i], [data-bi-id*="offer" i], a[href*="rewards.bing.com/redeem"], .actionLink a'));
+              cards.forEach(function(el, idx){
+                var text = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase();
+                var done = el.querySelector('.mee-icon-SkypeCircleCheck, [class*="check" i]');
+                if (!done && (text.includes('+') || text.includes('punto') || text.includes('point') || text.includes('claim') || text.includes('reclamar') || el.classList.contains('ds-card-sec'))) {
+                  setTimeout(function(){ try { el.click(); } catch(e){} }, idx * 900);
+                  clicked++;
+                }
+              });
+              return clicked;
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js) { res ->
+            val count = res?.toIntOrNull() ?: 0
+            _uiState.update {
+                it.copy(statusMessage = if (count > 0) "Reclamando $count tarea(s) en Microsoft Rewards..." else "Panel de Microsoft Rewards abierto.")
+            }
+        }
     }
 
     fun toggleFindBar() {

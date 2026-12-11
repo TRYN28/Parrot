@@ -132,6 +132,9 @@ class MainActivity : ComponentActivity() {
         intent?.dataString?.takeIf { it.startsWith("http") }?.let { initialUrl ->
             viewModel.navigateActiveTab(initialUrl)
         }
+        if (intent?.getBooleanExtra(RewardsReminderReceiver.EXTRA_OPEN_REWARDS, false) == true) {
+            viewModel.navigateActiveTab("https://rewards.bing.com")
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
