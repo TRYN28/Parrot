@@ -7,10 +7,13 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +64,10 @@ data class BrowserUiState(
     val credentials: List<SavedCredential> = emptyList(),
     val accountStatus: AccountStatus = AccountStatus(),
     val statusMessage: String? = null,
-    val activePopupExt: ExtensionInfo? = null
+    val activePopupExt: ExtensionInfo? = null,
+    val availableUpdate: AppUpdateInfo? = null,
+    val updateDownloadProgress: Int? = null,
+    val updateDismissed: Boolean = false
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -97,6 +103,147 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         installBundledAdDockIfNeeded(application)
         refreshExtensions()
         refreshAccountStatus()
+        checkForUpdates(manual = false)
+    }
+
+    fun currentAppVersionName(): String {
+        val app = getApplication<Application>()
+        return runCatching {
+            app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "1.0.0"
+        }.getOrDefault("1.0.0")
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val conn = URL("https://api.github.com/repos/TRYN28/Parrot/releases/latest")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "Parrot-Android-Updater")
+                if (conn.responseCode !in 200..299) {
+                    error("HTTP ${conn.responseCode}")
+                }
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(text)
+                val tag = json.optString("tag_name").trim().removePrefix("v")
+                val body = json.optString("body", "")
+                val assets = json.optJSONArray("assets") ?: JSONArray()
+                var apkUrl = ""
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val dl = a.optString("browser_download_url")
+                    if (dl.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = dl
+                        break
+                    }
+                }
+                Triple(tag, body, apkUrl)
+            }.onSuccess { (remoteVer, notes, apkUrl) ->
+                val localVer = currentAppVersionName()
+                if (apkUrl.isNotBlank() && isRemoteNewer(remoteVer, localVer)) {
+                    _uiState.update {
+                        it.copy(
+                            availableUpdate = AppUpdateInfo(remoteVer, notes, apkUrl),
+                            updateDismissed = false
+                        )
+                    }
+                } else if (manual) {
+                    _uiState.update {
+                        it.copy(statusMessage = "Parrot ya está actualizado (v$localVer).")
+                    }
+                }
+            }.onFailure {
+                if (manual) {
+                    _uiState.update {
+                        it.copy(statusMessage = "No se pudo comprobar actualizaciones ahora.")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isRemoteNewer(remote: String, local: String): Boolean {
+        val rParts = remote.split(".").map { it.toIntOrNull() ?: 0 }
+        val lParts = local.split(".").map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update { it.copy(updateDismissed = true) }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val update = _uiState.value.availableUpdate ?: return
+        val app = getApplication<Application>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${app.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(permIntent)
+            _uiState.update {
+                it.copy(statusMessage = "Activa 'Permitir desde esta fuente' y vuelve a tocar Instalar.")
+            }
+            return
+        }
+
+        if (_uiState.value.updateDownloadProgress != null) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(updateDownloadProgress = 0) }
+            runCatching {
+                val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updatesDir, "Parrot-update.apk")
+                if (apkFile.exists()) apkFile.delete()
+
+                val conn = URL(update.apkUrl).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                val total = conn.contentLength.coerceAtLeast(1)
+
+                conn.inputStream.use { input ->
+                    apkFile.outputStream().use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var read: Int
+                        while (input.read(buf).also { read = it } != -1) {
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                            _uiState.update { it.copy(updateDownloadProgress = pct) }
+                        }
+                    }
+                }
+                apkFile
+            }.onSuccess { apkFile ->
+                _uiState.update { it.copy(updateDownloadProgress = null) }
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                app.startActivity(installIntent)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloadProgress = null,
+                        statusMessage = "Error descargando actualización: ${err.message}"
+                    )
+                }
+            }
+        }
     }
 
     private fun installBundledAdDockIfNeeded(app: Application) {

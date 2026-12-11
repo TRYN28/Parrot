@@ -433,6 +433,52 @@ fun ParrotBrowserScreen(
             }
         }
 
+        // GitHub Releases Auto-Update Banner
+        val pendingUpdate = state.availableUpdate
+        AnimatedVisibility(
+            visible = pendingUpdate != null && !state.updateDismissed,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(tween(180)) + fadeOut()
+        ) {
+            if (pendingUpdate != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.secondarySoft)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Nueva versión disponible: v${pendingUpdate.version}",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val pct = state.updateDownloadProgress
+                        Text(
+                            text = if (pct != null) "Descargando actualización ($pct%)..." else "Lista para descargar e instalar sin servidor propio.",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FlatButton(
+                        text = if (state.updateDownloadProgress != null) "${state.updateDownloadProgress}%" else "Instalar",
+                        icon = VectorIcons.DownloadArrow,
+                        bg = colors.primary,
+                        fg = colors.onPrimary,
+                        onClick = { viewModel.downloadAndInstallUpdate() }
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textSecondary) {
+                        viewModel.dismissUpdateBanner()
+                    }
+                }
+            }
+        }
+
         // Main Content Area (WebView + Overlay)
         Box(modifier = Modifier.weight(1f)) {
             key(activeTab.id) {
@@ -1893,6 +1939,51 @@ private fun SettingsOverlay(
                     checked = state.adblockEnabled,
                     onCheckedChange = viewModel::setAdblockEnabled
                 )
+            }
+        }
+
+        // Theme Selector & Updates
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Actualizaciones de Parrot",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Versión instalada: v${viewModel.currentAppVersionName()} · Fuente: GitHub Releases",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Buscar actualizaciones",
+                        icon = VectorIcons.ReloadIcon,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = { viewModel.checkForUpdates(manual = true) }
+                    )
+                    val upd = state.availableUpdate
+                    if (upd != null) {
+                        FlatButton(
+                            modifier = Modifier.weight(1f),
+                            text = "Instalar v${upd.version}",
+                            icon = VectorIcons.DownloadArrow,
+                            bg = colors.primarySoft,
+                            fg = colors.primary,
+                            onClick = { viewModel.downloadAndInstallUpdate() }
+                        )
+                    }
+                }
             }
         }
 

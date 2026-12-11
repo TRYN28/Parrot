@@ -104,3 +104,9 @@ data class ReaderArticle(
     val content: String,
     val url: String
 )
+
+data class AppUpdateInfo(
+    val version: String,
+    val notes: String,
+    val apkUrl: String
+)
