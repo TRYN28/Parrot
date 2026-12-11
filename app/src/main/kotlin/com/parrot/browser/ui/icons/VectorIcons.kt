@@ -12,28 +12,20 @@ object VectorIcons {
 
     val ParrotMark: ImageVector by lazy {
         ImageVector.Builder("ParrotMark", 24.dp, 24.dp, 24f, 24f).apply {
-            path(fill = SolidColor(Color(0xFF9A2A24))) {
-                moveTo(9.5f, 15.5f); lineTo(7f, 21f); lineTo(9.5f, 21f); lineTo(11.5f, 16.5f); close()
-            }
-            path(fill = SolidColor(Color(0xFFC43E37))) {
-                moveTo(12.5f, 3.5f)
-                curveTo(15.5f, 3.5f, 17f, 5.5f, 17f, 8f)
-                curveTo(17f, 10f, 15.5f, 11.5f, 14f, 13f)
-                lineTo(11.5f, 17.5f)
-                lineTo(9f, 17.5f)
-                curveTo(8.5f, 14f, 9f, 10f, 10f, 7.5f)
-                curveTo(10.5f, 5f, 11f, 3.5f, 12.5f, 3.5f)
+            path(fill = SolidColor(Color(0xFF181A1C))) {
+                // Tail
+                moveTo(9.5f, 15.5f); lineTo(7f, 21.5f); lineTo(8.5f, 21.5f); lineTo(11f, 16.5f); close()
+                // Body & crest
+                moveTo(12f, 3.5f)
+                curveTo(10.5f, 3.5f, 9.5f, 4.5f, 9.2f, 5.5f)
+                curveTo(8.8f, 7f, 8.5f, 10.5f, 9.5f, 15.2f)
+                curveTo(10f, 16.5f, 11.5f, 17f, 13f, 16.5f)
+                curveTo(14.8f, 15.8f, 15.8f, 13.5f, 15.5f, 10.5f)
+                curveTo(15.3f, 8f, 15f, 6f, 14.2f, 4.8f)
+                curveTo(13.6f, 3.9f, 12.8f, 3.5f, 12f, 3.5f)
                 close()
-            }
-            path(fill = SolidColor(Color(0xFFE36861))) {
-                moveTo(12.3f, 4f)
-                curveTo(14.3f, 4f, 15.6f, 5.1f, 15.8f, 6.8f)
-                curveTo(14.2f, 6.2f, 12.6f, 6.6f, 11.4f, 8.2f)
-                curveTo(10.8f, 6.2f, 11.2f, 4f, 12.3f, 4f)
-                close()
-            }
-            path(fill = SolidColor(Color(0xFFD99B52))) {
-                moveTo(16.5f, 6.2f); curveTo(18.8f, 6.2f, 19.8f, 7.5f, 19.2f, 9.5f); curveTo(18.4f, 8.6f, 17.6f, 8.2f, 16.5f, 8.2f); close()
+                // Hooked beak
+                moveTo(14.5f, 5.2f); curveTo(16.8f, 5f, 18.2f, 6.2f, 18.4f, 8.4f); curveTo(17.5f, 7.6f, 16.2f, 7.2f, 14.8f, 7.2f); close()
             }
         }.build()
     }

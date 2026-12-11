@@ -8,43 +8,54 @@
     <path
         android:fillColor="#F7F5F2"
         android:pathData="M24,0 L84,0 Q108,0 108,24 L108,84 Q108,108 84,108 L24,108 Q0,108 0,84 L0,24 Q0,0 24,0 Z" />
-    <!-- Subtle ground shadow under parrot -->
+
+    <!-- Subtle perch branch -->
     <path
-        android:fillColor="#E5DFDA"
-        android:pathData="M34,88 C34,85 74,85 74,88 C74,91 34,91 34,88 Z" />
-    <!-- Tail shadow -->
+        android:fillColor="#3A3D40"
+        android:pathData="M28,74 C42,72 60,70 76,69 L77,72.5 C61,73.5 43,75.5 29,77.5 Z" />
+
+    <!-- Long tapered tail feathers -->
     <path
-        android:fillColor="#8B231E"
-        android:pathData="M43,66 L32,88 L42,88 L50,70 Z" />
-    <!-- Main parrot body silhouette (rich soft red) -->
+        android:fillColor="#181A1C"
+        android:pathData="M43,66 L31,91 L36.5,91.5 L47,68 Z" />
     <path
-        android:fillColor="#C43E37"
-        android:pathData="M56,22 C66,22 72,29 72,38 C72,44 68,48 64,52 C61,55 58,64 52,74 L42,74 C40,62 42,48 46,38 C48,30 50,22 56,22 Z" />
-    <!-- Crest & head highlight -->
+        android:fillColor="#26292C"
+        android:pathData="M47,67 L38,93 L42.5,92.5 L51,68 Z" />
+
+    <!-- Main perched parrot body silhouette (rich detailed black) -->
     <path
-        android:fillColor="#E36861"
-        android:pathData="M55,23 C62,23 67,27 68,33 C63,31 58,31 54,35 C51,38 49,44 48,49 C46,42 47,33 50,27 C51,24 53,23 55,23 Z" />
-    <!-- Wing shadow layer -->
+        android:fillColor="#181A1C"
+        android:pathData="M53,19 C49,19 45,21.5 43.5,24 C45.5,23.2 47,23.4 48,24 C44.5,26.5 42.5,31 42,36 C40.5,43 40.5,53 43,64 C44,67.5 47.5,70 52,69.5 C57.5,69 62.5,64 64.5,56 C66,49 65,42 64.5,37 C65.5,33 65.5,28 63,24 C60.5,20.5 57,19 53,19 Z" />
+
+    <!-- Hooked macaw upper & lower beak -->
     <path
-        android:fillColor="#9A2A24"
-        android:pathData="M47,46 C54,44 60,48 59,57 C58,65 52,72 45,74 C44,64 44,53 47,46 Z" />
-    <!-- Wing inner feather highlight -->
+        android:fillColor="#181A1C"
+        android:pathData="M62.5,23.5 C69.5,23 76,27 77.5,34.5 C77.8,36.2 76.5,37.2 75.5,35.8 C73.5,33 70,31.5 64.5,31.5 Z" />
     <path
-        android:fillColor="#DA5851"
-        android:pathData="M49,49 C53,48 56,51 55,57 C54,62 51,66 47,68 C47,61 47,54 49,49 Z" />
-    <!-- Upper curved beak -->
+        android:fillColor="#2D3033"
+        android:pathData="M64.5,32 C68.5,32 71.8,33.5 72.8,36.2 C70.5,37.5 67,37 64,34.5 Z" />
+
+    <!-- Sculpted wing feather layers (subtle highlights/cutouts for depth) -->
     <path
-        android:fillColor="#D99B52"
-        android:pathData="M70,31 C78,31 82,36 80,43 C77,40 74,38 70,38 Z" />
-    <!-- Lower beak shadow -->
+        android:fillColor="#2E3135"
+        android:pathData="M45,39 C51,38 56.5,42 57.5,49 C58.2,55.5 55.5,62 50,66 C45.5,63 43.2,55 43.5,47 C43.7,43 44.2,40.5 45,39 Z" />
     <path
-        android:fillColor="#B37836"
-        android:pathData="M69,38 C73,38 76,39 77,42 C74,43 71,42 69,40 Z" />
-    <!-- Eye ring & pupil -->
+        android:fillColor="#181A1C"
+        android:pathData="M46.5,43.5 C50.5,43 53.5,46 54,51 C54.3,55.5 52.5,60 48.8,63 C46.2,60.5 45.2,54.5 45.5,48.5 Z" />
+    <path
+        android:fillColor="#3A3E42"
+        android:pathData="M46,53.5 L53,51.5 L52.5,53.2 L46,55.2 Z M46.5,57.5 L52.2,55.8 L51.7,57.4 L46.7,59 Z" />
+
+    <!-- Talons gripping the branch -->
+    <path
+        android:fillColor="#181A1C"
+        android:pathData="M53,68.5 L52,73.5 L54,73.5 L55,68.5 Z M56.5,68 L56,73 L58,73 L58.5,68 Z" />
+
+    <!-- Crisp eye & cheek highlight -->
     <path
         android:fillColor="#F7F5F2"
-        android:pathData="M64,32.5 A3,3 0 1,1 58,32.5 A3,3 0 1,1 64,32.5 Z" />
+        android:pathData="M61,27.5 A2.2,2.2 0 1,1 56.6,27.5 A2.2,2.2 0 1,1 61,27.5 Z" />
     <path
-        android:fillColor="#232524"
-        android:pathData="M62.5,32.5 A1.5,1.5 0 1,1 59.5,32.5 A1.5,1.5 0 1,1 62.5,32.5 Z" />
+        android:fillColor="#181A1C"
+        android:pathData="M59.8,27.5 A1.0,1.0 0 1,1 57.8,27.5 A1.0,1.0 0 1,1 59.8,27.5 Z" />
 </vector>
