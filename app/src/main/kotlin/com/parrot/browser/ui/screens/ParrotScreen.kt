@@ -2,6 +2,8 @@ package com.parrot.browser.ui.screens
 
 import android.view.View
 import android.webkit.WebChromeClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -120,6 +122,11 @@ fun ParrotBrowserScreen(
     var addressValue by remember(activeTab.id) { mutableStateOf(TextFieldValue(activeTab.url)) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var chromeMenuExpanded by remember { mutableStateOf(false) }
+    val defaultBrowserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshDefaultBrowserStatus()
+    }
 
     LaunchedEffect(activeTab.url, activeTab.id) {
         if (!omniboxFocused) {
@@ -523,6 +530,45 @@ fun ParrotBrowserScreen(
                     }
                 }
             }
+
+            if (!state.isDefaultBrowser && !state.defaultBrowserPromptDismissed && state.availableUpdate == null && state.activeOverlay == BrowserOverlay.NONE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.primarySoft)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hacer de Parrot tu navegador predeterminado",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Abre tus enlaces web directamente en Parrot.",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FlatButton(
+                        text = "Elegir",
+                        icon = VectorIcons.CheckMark,
+                        bg = colors.primary,
+                        fg = colors.onPrimary,
+                        onClick = {
+                            defaultBrowserLauncher.launch(viewModel.createDefaultBrowserIntent())
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textSecondary) {
+                        viewModel.dismissDefaultBrowserPrompt()
+                    }
+                }
+            }
         }
 
         // Main Content Area (WebView + Pull-to-Refresh + Overlay)
@@ -658,6 +704,9 @@ fun ParrotBrowserScreen(
                 BrowserOverlay.SETTINGS -> SettingsOverlay(
                     state = state,
                     viewModel = viewModel,
+                    onRequestDefaultBrowser = {
+                        defaultBrowserLauncher.launch(viewModel.createDefaultBrowserIntent())
+                    },
                     onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
                     onSharePage = { viewModel.shareCurrentPage(context) },
                     onRequestPip = onRequestPip
@@ -1927,6 +1976,7 @@ private enum class SettingsSection(val title: String) {
 private fun SettingsOverlay(
     state: BrowserUiState,
     viewModel: BrowserViewModel,
+    onRequestDefaultBrowser: () -> Unit,
     onBack: () -> Unit,
     onSharePage: () -> Unit,
     onRequestPip: () -> Unit
@@ -2002,6 +2052,18 @@ private fun SettingsOverlay(
                                 title = "Buscador y compatibilidad",
                                 subtitle = "${state.searchEngine.label} · ${state.uaProfile.label} · ${state.textZoom}%",
                                 onClick = { section = SettingsSection.SEARCH }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.ParrotMark,
+                                title = "Navegador predeterminado",
+                                subtitle = if (state.isDefaultBrowser) {
+                                    "Parrot ya es tu navegador predeterminado"
+                                } else {
+                                    "Establecer Parrot como navegador predeterminado"
+                                },
+                                onClick = onRequestDefaultBrowser
                             )
                         }
                         item {

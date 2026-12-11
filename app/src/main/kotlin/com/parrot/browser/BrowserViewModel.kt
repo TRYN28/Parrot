@@ -1,8 +1,10 @@
 package com.parrot.browser
 
 import android.app.Application
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.media.AudioAttributes
@@ -75,6 +77,8 @@ data class BrowserUiState(
     val availableUpdate: AppUpdateInfo? = null,
     val updateDownloadProgress: Int? = null,
     val updateDismissed: Boolean = false,
+    val isDefaultBrowser: Boolean = false,
+    val defaultBrowserPromptDismissed: Boolean = false,
     val rewardsAutoEnabled: Boolean = false,
     val rewardsDailyNotifEnabled: Boolean = true,
     val rewardsMobileSearches: Int = 20,
@@ -119,8 +123,45 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         installBundledAdDockIfNeeded(application)
         refreshExtensions()
         refreshAccountStatus()
+        refreshDefaultBrowserStatus()
+        _uiState.update {
+            it.copy(
+                defaultBrowserPromptDismissed = prefs.getBoolean("default_browser_prompt_dismissed", false)
+            )
+        }
         checkForUpdates(manual = false)
         RewardsReminderReceiver.scheduleDaily(application, _uiState.value.rewardsDailyNotifEnabled)
+    }
+
+    fun refreshDefaultBrowserStatus() {
+        val app = getApplication<Application>()
+        val isDefault = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val roleManager = app.getSystemService(RoleManager::class.java)
+                roleManager?.isRoleHeld(RoleManager.ROLE_BROWSER) == true
+            } else {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
+                val resolved = app.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                resolved?.activityInfo?.packageName == app.packageName
+            }
+        }.getOrDefault(false)
+        _uiState.update { it.copy(isDefaultBrowser = isDefault) }
+    }
+
+    fun createDefaultBrowserIntent(): Intent {
+        val app = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = app.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                return roleManager.createRequestRoleIntent(RoleManager.ROLE_BROWSER)
+            }
+        }
+        return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+    }
+
+    fun dismissDefaultBrowserPrompt() {
+        prefs.edit().putBoolean("default_browser_prompt_dismissed", true).apply()
+        _uiState.update { it.copy(defaultBrowserPromptDismissed = true) }
     }
 
     fun checkForUpdatesIfStale() {
@@ -1213,6 +1254,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             captureTabPreview(_uiState.value.activeTabId)
         } else if (overlay == BrowserOverlay.SETTINGS) {
             refreshAccountStatus()
+            refreshDefaultBrowserStatus()
         } else if (overlay == BrowserOverlay.EXTENSIONS) {
             refreshExtensions()
         }
