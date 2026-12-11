@@ -257,4 +257,23 @@ object VectorIcons {
             }
         }.build()
     }
+
+    val HomeHouse: ImageVector by lazy {
+        ImageVector.Builder("HomeHouse", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(3.5f, 10.5f); lineTo(12f, 3.5f); lineTo(20.5f, 10.5f)
+                moveTo(5.5f, 9f); lineTo(5.5f, 19.5f); lineTo(10f, 19.5f); lineTo(10f, 14f); lineTo(14f, 14f); lineTo(14f, 19.5f); lineTo(18.5f, 19.5f); lineTo(18.5f, 9f)
+            }
+        }.build()
+    }
+
+    val MoreDots: ImageVector by lazy {
+        ImageVector.Builder("MoreDots", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(13.4f, 5.5f); arcTo(1.4f, 1.4f, 0f, true, true, 10.6f, 5.5f); arcTo(1.4f, 1.4f, 0f, true, true, 13.4f, 5.5f)
+                moveTo(13.4f, 12f); arcTo(1.4f, 1.4f, 0f, true, true, 10.6f, 12f); arcTo(1.4f, 1.4f, 0f, true, true, 13.4f, 12f)
+                moveTo(13.4f, 18.5f); arcTo(1.4f, 1.4f, 0f, true, true, 10.6f, 18.5f); arcTo(1.4f, 1.4f, 0f, true, true, 13.4f, 18.5f)
+            }
+        }.build()
+    }
 }

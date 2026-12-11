@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,6 +89,7 @@ fun ParrotBrowserScreen(
     val activeTab = state.activeTab
     var addressText by remember(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
     var omniboxFocused by remember { mutableStateOf(false) }
+    var chromeMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeTab.url) {
         addressText = activeTab.url
@@ -95,44 +99,44 @@ fun ParrotBrowserScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.bg)
-            .let { if (state.isInPipMode) it else it.statusBarsPadding() }
+            .let { if (state.isInPipMode) it else it.statusBarsPadding().navigationBarsPadding() }
     ) {
         if (!state.isInPipMode) {
-        // Top Omnibox & Quick Controls (completely borderless)
+        // Chrome-style Top Toolbar (Home + Pill Omnibox + Tab Counter + 3-Dots Menu)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surface)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Parrot Brand Button -> Home
+            // Home Button
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(colors.primarySoft)
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable {
+                        viewModel.setOverlay(BrowserOverlay.NONE)
                         viewModel.navigateActiveTab(state.searchEngine.homeUrl)
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = VectorIcons.ParrotMark,
+                    imageVector = VectorIcons.HomeHouse,
                     contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(22.dp)
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
-            // Borderless Omnibox
+            // Chrome Pill Omnibox (completely borderless)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(colors.surfaceMuted)
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -150,7 +154,7 @@ fun ParrotBrowserScreen(
                     value = addressText,
                     onValueChange = { addressText = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
                     cursorBrush = SolidColor(colors.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(
@@ -164,48 +168,24 @@ fun ParrotBrowserScreen(
                         .weight(1f)
                         .onFocusChanged { omniboxFocused = it.isFocused }
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(
-                    imageVector = VectorIcons.ReloadIcon,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier
-                        .size(17.dp)
-                        .clickable { viewModel.reload() }
-                )
-            }
-
-            // Extensions button
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(
-                        if (state.activeOverlay == BrowserOverlay.EXTENSIONS) colors.primarySoft else colors.surfaceMuted
+                if (omniboxFocused && addressText.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = VectorIcons.CloseIcon,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { addressText = "" }
                     )
-                    .clickable {
-                        val next = if (state.activeOverlay == BrowserOverlay.EXTENSIONS) {
-                            BrowserOverlay.NONE
-                        } else {
-                            BrowserOverlay.EXTENSIONS
-                        }
-                        viewModel.setOverlay(next)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = VectorIcons.PuzzleExtension,
-                    contentDescription = null,
-                    tint = if (state.activeOverlay == BrowserOverlay.EXTENSIONS) colors.primary else colors.textPrimary,
-                    modifier = Modifier.size(19.dp)
-                )
+                }
             }
 
-            // Tabs count button
+            // Chrome-style Tab Switcher Box
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (state.activeOverlay == BrowserOverlay.TABS) colors.primarySoft else colors.surfaceMuted
                     )
@@ -224,6 +204,33 @@ fun ParrotBrowserScreen(
                     color = if (state.activeOverlay == BrowserOverlay.TABS) colors.primary else colors.textPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            // Chrome Three-Dots Overflow Menu
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(17.dp))
+                        .clickable { chromeMenuExpanded = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = VectorIcons.MoreDots,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                ChromeOverflowMenu(
+                    expanded = chromeMenuExpanded,
+                    onDismiss = { chromeMenuExpanded = false },
+                    state = state,
+                    viewModel = viewModel,
+                    onRequestPip = onRequestPip,
+                    onSharePage = { viewModel.shareCurrentPage(context) }
                 )
             }
         }
@@ -387,7 +394,8 @@ fun ParrotBrowserScreen(
                     onCloseTab = viewModel::closeTab,
                     onNewTab = { viewModel.newTab() },
                     onNewIncognito = { viewModel.newTab(isIncognito = true) },
-                    onReopenClosed = viewModel::reopenLastClosedTab
+                    onReopenClosed = viewModel::reopenLastClosedTab,
+                    onDone = { viewModel.setOverlay(BrowserOverlay.NONE) }
                 )
                 BrowserOverlay.EXTENSIONS -> ExtensionsOverlay(
                     state = state,
@@ -531,67 +539,165 @@ fun ParrotBrowserScreen(
                 }
             }
         }
+    }
+}
 
-        // Bottom Browser Toolbar (borderless)
-        if (!state.isInPipMode) {
+@Composable
+private fun ChromeOverflowMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onRequestPip: () -> Unit,
+    onSharePage: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    val activeTab = state.activeTab
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface
+    ) {
+        // Chrome's signature top 5-icon action row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surface)
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ToolbarIconButton(
-                icon = VectorIcons.BackArrow,
-                enabled = activeTab.canGoBack,
-                onClick = viewModel::goBack
-            )
-            ToolbarIconButton(
-                icon = VectorIcons.ForwardArrow,
-                enabled = activeTab.canGoForward,
-                onClick = viewModel::goForward
-            )
-            ToolbarIconButton(
-                icon = VectorIcons.PipWindow,
-                onClick = onRequestPip
-            )
+            ToolbarIconButton(icon = VectorIcons.BackArrow, enabled = activeTab.canGoBack) {
+                onDismiss()
+                viewModel.goBack()
+            }
+            ToolbarIconButton(icon = VectorIcons.ForwardArrow, enabled = activeTab.canGoForward) {
+                onDismiss()
+                viewModel.goForward()
+            }
             ToolbarIconButton(
                 icon = VectorIcons.BookmarkStar,
-                active = state.activeOverlay == BrowserOverlay.LIBRARY,
-                onClick = {
-                    viewModel.setOverlay(
-                        if (state.activeOverlay == BrowserOverlay.LIBRARY) BrowserOverlay.NONE else BrowserOverlay.LIBRARY
-                    )
-                }
-            )
-            ToolbarIconButton(
-                icon = VectorIcons.UserAccount,
-                active = state.activeOverlay == BrowserOverlay.PASSWORDS,
-                onClick = {
-                    viewModel.setOverlay(
-                        if (state.activeOverlay == BrowserOverlay.PASSWORDS) BrowserOverlay.NONE else BrowserOverlay.PASSWORDS
-                    )
-                }
-            )
-            ToolbarIconButton(
-                icon = VectorIcons.DesktopMonitor,
-                active = activeTab.isDesktop,
-                onClick = viewModel::toggleDesktopForActiveTab
-            )
-            ToolbarIconButton(
-                icon = VectorIcons.SettingsSliders,
-                active = state.activeOverlay == BrowserOverlay.SETTINGS,
-                onClick = {
-                    viewModel.setOverlay(
-                        if (state.activeOverlay == BrowserOverlay.SETTINGS) BrowserOverlay.NONE else BrowserOverlay.SETTINGS
-                    )
-                }
-            )
+                active = state.bookmarks.any { it.url == activeTab.url }
+            ) {
+                onDismiss()
+                viewModel.toggleBookmarkCurrent()
+            }
+            ToolbarIconButton(icon = VectorIcons.PipWindow) {
+                onDismiss()
+                onRequestPip()
+            }
+            ToolbarIconButton(icon = VectorIcons.ReloadIcon) {
+                onDismiss()
+                viewModel.reload()
+            }
         }
-        }
+
+        ChromeMenuItem(
+            icon = VectorIcons.PlusIcon,
+            label = "Nueva pestaña",
+            onClick = { onDismiss(); viewModel.newTab() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.LockShield,
+            label = "Nueva pestaña de incógnito",
+            onClick = { onDismiss(); viewModel.newTab(isIncognito = true) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.PuzzleExtension,
+            label = "Extensiones (${state.extensions.count { it.enabled }})",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.EXTENSIONS) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.HistoryClock,
+            label = "Historial",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.LIBRARY) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.DownloadArrow,
+            label = "Descargas",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.DOWNLOADS) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.BookmarkStar,
+            label = "Marcadores",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.LIBRARY) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.UserAccount,
+            label = "Gestor de contraseñas",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.ShareIcon,
+            label = "Compartir...",
+            onClick = { onDismiss(); onSharePage() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.SearchLens,
+            label = "Buscar en la página",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.toggleFindBar() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.BookReader,
+            label = "Modo Lectura",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.openReaderMode() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.DesktopMonitor,
+            label = "Sitio de escritorio",
+            trailingCheck = activeTab.isDesktop,
+            onClick = { onDismiss(); viewModel.toggleDesktopForActiveTab() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.SettingsSliders,
+            label = "Configuración",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.SETTINGS) }
+        )
     }
+}
+
+@Composable
+private fun ChromeMenuItem(
+    icon: ImageVector,
+    label: String,
+    trailingCheck: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    DropdownMenuItem(
+        text = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = label,
+                        color = colors.textPrimary,
+                        fontSize = 14.sp
+                    )
+                }
+                if (trailingCheck) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Icon(
+                        imageVector = VectorIcons.CheckMark,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        },
+        onClick = onClick
+    )
 }
 
 @Composable
@@ -630,18 +736,21 @@ private fun TabsOverlay(
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
     onNewIncognito: () -> Unit,
-    onReopenClosed: () -> Unit
+    onReopenClosed: () -> Unit,
+    onDone: () -> Unit
 ) {
     val colors = LocalParrotColors.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.bg)
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
+        // Chrome-style Tab Grid Top Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             FlatButton(
                 modifier = Modifier.weight(1f),
@@ -652,13 +761,13 @@ private fun TabsOverlay(
                 onClick = onNewTab
             )
             FlatButton(
-                modifier = Modifier.weight(1f),
-                text = "Privada",
+                text = "Incógnito",
                 icon = VectorIcons.LockShield,
                 bg = colors.surfaceMuted,
                 fg = colors.textPrimary,
                 onClick = onNewIncognito
             )
+            SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary, onDone)
         }
         if (state.closedTabs.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -672,55 +781,63 @@ private fun TabsOverlay(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        // Chrome 2-Column Tab Grid
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
-            items(state.tabs, key = { it.id }) { tab ->
+            gridItems(state.tabs, key = { it.id }) { tab ->
                 val isCurrent = tab.id == state.activeTabId
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(130.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(if (isCurrent) colors.primarySoft else colors.surface)
                         .clickable { onSelectTab(tab.id) }
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (tab.isIncognito) "Privada · ${tab.title}" else tab.title,
-                            color = if (isCurrent) colors.primary else colors.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = tab.url,
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(colors.surfaceMuted)
-                            .clickable { onCloseTab(tab.id) },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = VectorIcons.CloseIcon,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(15.dp)
+                        Text(
+                            text = if (tab.isIncognito) "Incógnito" else tab.title,
+                            color = if (isCurrent) colors.primary else colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(colors.surfaceMuted)
+                                .clickable { onCloseTab(tab.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VectorIcons.CloseIcon,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
+                    Text(
+                        text = tab.url.removePrefix("https://").removePrefix("http://"),
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
