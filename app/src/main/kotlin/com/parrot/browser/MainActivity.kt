@@ -1,5 +1,6 @@
 package com.parrot.browser
 
+import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -7,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -43,6 +45,10 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PIP_PLAY = "com.parrot.browser.ACTION_PIP_PLAY"
         const val ACTION_PIP_TOGGLE = "com.parrot.browser.ACTION_PIP_TOGGLE"
         const val ACTION_PIP_BG_ONLY = "com.parrot.browser.ACTION_PIP_BG_ONLY"
+        const val ACTION_MEDIA_PREV = "com.parrot.browser.ACTION_MEDIA_PREV"
+        const val ACTION_MEDIA_NEXT = "com.parrot.browser.ACTION_MEDIA_NEXT"
+        const val ACTION_MEDIA_REPEAT = "com.parrot.browser.ACTION_MEDIA_REPEAT"
+        const val ACTION_MEDIA_MUTE = "com.parrot.browser.ACTION_MEDIA_MUTE"
     }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
@@ -74,6 +80,10 @@ class MainActivity : ComponentActivity() {
                     viewModel.restoreVideoFromPip()
                     moveTaskToBack(true)
                 }
+                ACTION_MEDIA_PREV -> viewModel.previousMediaTrack()
+                ACTION_MEDIA_NEXT -> viewModel.nextMediaTrack()
+                ACTION_MEDIA_REPEAT -> viewModel.toggleRepeatMode()
+                ACTION_MEDIA_MUTE -> viewModel.toggleMuteMedia()
             }
         }
     }
@@ -104,9 +114,16 @@ class MainActivity : ComponentActivity() {
             addAction(ACTION_PIP_PLAY)
             addAction(ACTION_PIP_TOGGLE)
             addAction(ACTION_PIP_BG_ONLY)
+            addAction(ACTION_MEDIA_PREV)
+            addAction(ACTION_MEDIA_NEXT)
+            addAction(ACTION_MEDIA_REPEAT)
+            addAction(ACTION_MEDIA_MUTE)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(pipActionReceiver, filter, RECEIVER_NOT_EXPORTED)
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 901)
+            }
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(pipActionReceiver, filter)

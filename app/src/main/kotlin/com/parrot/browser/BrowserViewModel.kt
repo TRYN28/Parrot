@@ -37,6 +37,8 @@ data class BrowserUiState(
     val autoPipOnLeave: Boolean = true,
     val isInPipMode: Boolean = false,
     val isPipPlaying: Boolean = true,
+    val isMediaMuted: Boolean = false,
+    val isRepeatEnabled: Boolean = false,
     val developerMode: Boolean = false,
     val textZoom: Int = 100,
     val blockThirdPartyCookies: Boolean = false,
@@ -482,9 +484,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun playActiveMediaNow() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
         requestMediaAudioFocus()
-        if (_uiState.value.backgroundPlaybackEnabled) {
-            ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
-        }
         wv.onResume()
         wv.resumeTimers()
         val js = """
@@ -514,12 +513,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
               var vids = Array.from(document.querySelectorAll('video,audio'));
               var v = vids.find(function(x){ return !x.ended; }) || vids[0];
               if (v) {
-                try { v.muted = false; v.play(); } catch(e){}
+                try { v.play(); } catch(e){}
               }
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
         _uiState.update { it.copy(isPipPlaying = true) }
+        syncMediaNotification()
     }
 
     fun pauseActiveMediaNow() {
@@ -537,6 +537,109 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         """.trimIndent()
         wv.evaluateJavascript(js, null)
         _uiState.update { it.copy(isPipPlaying = false) }
+        syncMediaNotification()
+    }
+
+    fun nextMediaTrack() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val js = """
+            (function(){
+              var selectors = [
+                '.ytp-next-button',
+                'a.ytp-next-button',
+                '[aria-label*="Siguiente" i]',
+                '[aria-label*="Next" i]',
+                '[data-testid="control-button-skip-forward"]',
+                'button[title*="Next" i]'
+              ];
+              for (var i = 0; i < selectors.length; i++) {
+                var btn = document.querySelector(selectors[i]);
+                if (btn) { btn.click(); return; }
+              }
+              var v = document.querySelector('video,audio');
+              if (v && v.duration && isFinite(v.duration)) {
+                v.currentTime = Math.max(0, v.duration - 0.5);
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        syncMediaNotification()
+    }
+
+    fun previousMediaTrack() {
+        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val js = """
+            (function(){
+              var v = document.querySelector('video,audio');
+              if (v && v.currentTime > 4) {
+                v.currentTime = 0;
+                return;
+              }
+              var selectors = [
+                '.ytp-prev-button',
+                '[aria-label*="Anterior" i]',
+                '[aria-label*="Previous" i]',
+                '[data-testid="control-button-skip-back"]',
+                'button[title*="Previous" i]'
+              ];
+              for (var i = 0; i < selectors.length; i++) {
+                var btn = document.querySelector(selectors[i]);
+                if (btn) { btn.click(); return; }
+              }
+              if (window.history.length > 1) { window.history.back(); }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        syncMediaNotification()
+    }
+
+    fun toggleRepeatMode() {
+        val nextRepeat = !_uiState.value.isRepeatEnabled
+        val wv = webViews[_uiState.value.activeTabId]
+        wv?.evaluateJavascript(
+            """
+            (function(){
+              var loopOn = ${if (nextRepeat) "true" else "false"};
+              document.querySelectorAll('video,audio').forEach(function(m){ m.loop = loopOn; });
+              var btn = document.querySelector('[data-testid="control-button-repeat"], [aria-label*="Repetir" i], [aria-label*="Repeat" i]');
+              if (btn) { btn.click(); }
+            })();
+            """.trimIndent(),
+            null
+        )
+        _uiState.update { it.copy(isRepeatEnabled = nextRepeat) }
+        syncMediaNotification()
+    }
+
+    fun toggleMuteMedia() {
+        val nextMuted = !_uiState.value.isMediaMuted
+        val wv = webViews[_uiState.value.activeTabId]
+        wv?.evaluateJavascript(
+            """
+            (function(){
+              var muteOn = ${if (nextMuted) "true" else "false"};
+              document.querySelectorAll('video,audio').forEach(function(m){
+                m.muted = muteOn;
+              });
+            })();
+            """.trimIndent(),
+            null
+        )
+        _uiState.update { it.copy(isMediaMuted = nextMuted) }
+        syncMediaNotification()
+    }
+
+    fun syncMediaNotification() {
+        val s = _uiState.value
+        if (s.backgroundPlaybackEnabled) {
+            ParrotMediaService.update(
+                context = getApplication(),
+                title = s.activeTab.title,
+                isPlaying = s.isPipPlaying,
+                isMuted = s.isMediaMuted,
+                isRepeat = s.isRepeatEnabled
+            )
+        }
     }
 
     fun restoreVideoFromPip() {

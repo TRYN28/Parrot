@@ -7,11 +7,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 
 class ParrotMediaService : Service() {
+
+    private var mediaSession: MediaSession? = null
 
     companion object {
         const val CHANNEL_ID = "parrot_media_channel"
@@ -19,11 +24,27 @@ class ParrotMediaService : Service() {
         const val ACTION_START = "com.parrot.browser.MEDIA_START"
         const val ACTION_STOP = "com.parrot.browser.MEDIA_STOP"
         const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_PLAYING = "extra_playing"
+        const val EXTRA_MUTED = "extra_muted"
+        const val EXTRA_REPEAT = "extra_repeat"
 
         fun start(context: Context, title: String) {
+            update(context, title, isPlaying = true, isMuted = false, isRepeat = false)
+        }
+
+        fun update(
+            context: Context,
+            title: String,
+            isPlaying: Boolean,
+            isMuted: Boolean,
+            isRepeat: Boolean
+        ) {
             val intent = Intent(context, ParrotMediaService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_PLAYING, isPlaying)
+                putExtra(EXTRA_MUTED, isMuted)
+                putExtra(EXTRA_REPEAT, isRepeat)
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -44,6 +65,33 @@ class ParrotMediaService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        mediaSession = MediaSession(this, "ParrotMediaSession").apply {
+            isActive = true
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    sendBroadcast(Intent(MainActivity.ACTION_PIP_TOGGLE).setPackage(packageName))
+                }
+                override fun onPause() {
+                    sendBroadcast(Intent(MainActivity.ACTION_PIP_TOGGLE).setPackage(packageName))
+                }
+                override fun onSkipToNext() {
+                    sendBroadcast(Intent(MainActivity.ACTION_MEDIA_NEXT).setPackage(packageName))
+                }
+                override fun onSkipToPrevious() {
+                    sendBroadcast(Intent(MainActivity.ACTION_MEDIA_PREV).setPackage(packageName))
+                }
+            })
+        }
+    }
+
+    override fun onDestroy() {
+        mediaSession?.release()
+        mediaSession = null
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -54,11 +102,41 @@ class ParrotMediaService : Service() {
             else -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
                     ?: "Reproducción en segundo plano"
+                val isPlaying = intent?.getBooleanExtra(EXTRA_PLAYING, true) ?: true
+                val isMuted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
+                val isRepeat = intent?.getBooleanExtra(EXTRA_REPEAT, false) ?: false
                 ensureChannel()
-                startForeground(NOTIF_ID, buildNotification(title))
+                updateMediaSessionState(title, isPlaying)
+                startForeground(NOTIF_ID, buildMediaNotification(title, isPlaying, isMuted, isRepeat))
             }
         }
         return START_STICKY
+    }
+
+    private fun updateMediaSessionState(title: String, isPlaying: Boolean) {
+        val session = mediaSession ?: return
+        session.setMetadata(
+            MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Parrot")
+                .build()
+        )
+        session.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(
+                    PlaybackState.ACTION_PLAY or
+                        PlaybackState.ACTION_PAUSE or
+                        PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_SKIP_TO_NEXT or
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                )
+                .setState(
+                    if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                    PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                    1.0f
+                )
+                .build()
+        )
     }
 
     private fun ensureChannel() {
@@ -67,10 +145,10 @@ class ParrotMediaService : Service() {
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Reproducción en segundo plano",
+                    "Reproductor en segundo plano",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Mantiene audio y video activos en segundo plano"
+                    description = "Controles multimedia de Parrot en segundo plano"
                     setShowBadge(false)
                 }
                 nm.createNotificationChannel(ch)
@@ -78,7 +156,22 @@ class ParrotMediaService : Service() {
         }
     }
 
-    private fun buildNotification(title: String): Notification {
+    private fun broadcastActionPending(action: String, reqCode: Int): PendingIntent {
+        val intent = Intent(action).setPackage(packageName)
+        return PendingIntent.getBroadcast(
+            this,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildMediaNotification(
+        title: String,
+        isPlaying: Boolean,
+        isMuted: Boolean,
+        isRepeat: Boolean
+    ): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -89,33 +182,66 @@ class ParrotMediaService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopIntent = Intent(this, ParrotMediaService::class.java).apply {
-            action = ACTION_STOP
+        val prevAction = Notification.Action.Builder(
+            Icon.createWithResource(this, R.drawable.ic_notif_prev),
+            "Anterior",
+            broadcastActionPending(MainActivity.ACTION_MEDIA_PREV, 11)
+        ).build()
+
+        val playPauseAction = Notification.Action.Builder(
+            Icon.createWithResource(
+                this,
+                if (isPlaying) R.drawable.ic_pip_pause else R.drawable.ic_pip_play
+            ),
+            if (isPlaying) "Pausar" else "Reproducir",
+            broadcastActionPending(MainActivity.ACTION_PIP_TOGGLE, 12)
+        ).build()
+
+        val nextAction = Notification.Action.Builder(
+            Icon.createWithResource(this, R.drawable.ic_notif_next),
+            "Siguiente",
+            broadcastActionPending(MainActivity.ACTION_MEDIA_NEXT, 13)
+        ).build()
+
+        val repeatAction = Notification.Action.Builder(
+            Icon.createWithResource(this, R.drawable.ic_notif_repeat),
+            if (isRepeat) "Repetir: Sí" else "Auto",
+            broadcastActionPending(MainActivity.ACTION_MEDIA_REPEAT, 14)
+        ).build()
+
+        val muteAction = Notification.Action.Builder(
+            Icon.createWithResource(
+                this,
+                if (isMuted) R.drawable.ic_notif_mute else R.drawable.ic_notif_sound
+            ),
+            if (isMuted) "Silenciado" else "Sonido",
+            broadcastActionPending(MainActivity.ACTION_MEDIA_MUTE, 15)
+        ).build()
+
+        val statusLine = buildString {
+            append(if (isPlaying) "Reproduciendo" else "En pausa")
+            append(" · ")
+            append(if (isMuted) "Silenciado" else "Sonido")
+            append(" · ")
+            append(if (isRepeat) "Repetición" else "Auto")
         }
-        val stopPending = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
-        val playIntent = Intent(MainActivity.ACTION_PIP_PLAY).setPackage(packageName)
-        val playPending = PendingIntent.getBroadcast(
-            this,
-            2,
-            playIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val mediaStyle = Notification.MediaStyle()
+            .setMediaSession(mediaSession?.sessionToken)
+            .setShowActionsInCompactView(0, 1, 2)
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_parrot)
-            .setContentTitle("Parrot · Segundo plano activo")
-            .setContentText(title)
+            .setContentTitle(title)
+            .setContentText(statusLine)
             .setContentIntent(openPending)
-            .addAction(R.drawable.ic_pip_play, "Reproducir", playPending)
-            .addAction(0, "Detener", stopPending)
-            .setOngoing(true)
-            .setSilent(true)
+            .setStyle(mediaStyle)
+            .addAction(prevAction)
+            .addAction(playPauseAction)
+            .addAction(nextAction)
+            .addAction(repeatAction)
+            .addAction(muteAction)
+            .setOngoing(isPlaying)
             .build()
     }
 }
