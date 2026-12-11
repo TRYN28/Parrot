@@ -13,6 +13,7 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.widget.RemoteViews
 
 class ParrotMediaService : Service() {
 
@@ -226,7 +227,13 @@ class ParrotMediaService : Service() {
             append(if (isRepeat) "Repetición" else "Auto")
         }
 
-        val mediaStyle = Notification.MediaStyle()
+        val customView = RemoteViews(packageName, R.layout.notification_media_marquee).apply {
+            setTextViewText(R.id.notif_song_title, title)
+            setBoolean(R.id.notif_song_title, "setSelected", true)
+            setTextViewText(R.id.notif_song_status, statusLine)
+        }
+
+        val mediaStyle = Notification.DecoratedMediaCustomViewStyle()
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
@@ -235,6 +242,8 @@ class ParrotMediaService : Service() {
             .setContentTitle(title)
             .setContentText(statusLine)
             .setContentIntent(openPending)
+            .setCustomContentView(customView)
+            .setCustomBigContentView(customView)
             .setStyle(mediaStyle)
             .addAction(prevAction)
             .addAction(playPauseAction)

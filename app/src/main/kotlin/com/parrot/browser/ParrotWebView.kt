@@ -224,6 +224,9 @@ fun createConfiguredWebView(
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
                     viewModel.updateTabProgress(tabId = tab.id, title = title)
+                    if (tab.id == viewModel.uiState.value.activeTabId) {
+                        viewModel.onMediaTitleChanged(title)
+                    }
                 }
             }
 
@@ -296,6 +299,24 @@ private fun injectBackgroundMediaSpoof(webView: WebView?) {
             window.addEventListener(ev, blockEvt, true);
             document.addEventListener(ev, blockEvt, true);
           });
+          if (!window.__parrotTitleWatcher) {
+            window.__parrotLastSentTitle = '';
+            var emitTitle = function() {
+              try {
+                var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
+                var t = (md || document.title || '').trim();
+                if (t && t !== window.__parrotLastSentTitle && window.ParrotExtBridge) {
+                  window.__parrotLastSentTitle = t;
+                  window.ParrotExtBridge.onMediaTitleChanged(t);
+                }
+              } catch(e){}
+            };
+            window.__parrotTitleWatcher = setInterval(emitTitle, 900);
+            var titleEl = document.querySelector('title');
+            if (titleEl && window.MutationObserver) {
+              new MutationObserver(emitTitle).observe(titleEl, { childList: true, characterData: true, subtree: true });
+            }
+          }
         })();
     """.trimIndent()
     webView.evaluateJavascript(js, null)

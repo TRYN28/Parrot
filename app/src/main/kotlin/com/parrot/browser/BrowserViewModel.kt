@@ -687,6 +687,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         syncMediaNotification()
     }
 
+    fun onMediaTitleChanged(rawTitle: String) {
+        val clean = rawTitle.trim()
+        if (clean.isBlank()) return
+        val tabId = _uiState.value.activeTabId
+        val prevTitle = _uiState.value.activeTab.title
+        if (clean == prevTitle) return
+        _uiState.update { state ->
+            state.copy(
+                tabs = state.tabs.map { if (it.id == tabId) it.copy(title = clean) else it }
+            )
+        }
+        syncMediaNotification()
+    }
+
     fun nextMediaTrack() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
         val js = """
@@ -701,12 +715,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
               ];
               for (var i = 0; i < selectors.length; i++) {
                 var btn = document.querySelector(selectors[i]);
-                if (btn) { btn.click(); return; }
+                if (btn) { btn.click(); break; }
               }
-              var v = document.querySelector('video,audio');
-              if (v && v.duration && isFinite(v.duration)) {
-                v.currentTime = Math.max(0, v.duration - 0.5);
-              }
+              var pushTitle = function(){
+                var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
+                var t = md || document.title || '';
+                if (t && window.ParrotExtBridge) window.ParrotExtBridge.onMediaTitleChanged(t);
+              };
+              [350, 900, 1700, 2600].forEach(function(ms){ setTimeout(pushTitle, ms); });
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
@@ -720,20 +736,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
               var v = document.querySelector('video,audio');
               if (v && v.currentTime > 4) {
                 v.currentTime = 0;
-                return;
+              } else {
+                var selectors = [
+                  '.ytp-prev-button',
+                  '[aria-label*="Anterior" i]',
+                  '[aria-label*="Previous" i]',
+                  '[data-testid="control-button-skip-back"]',
+                  'button[title*="Previous" i]'
+                ];
+                var clicked = false;
+                for (var i = 0; i < selectors.length; i++) {
+                  var btn = document.querySelector(selectors[i]);
+                  if (btn) { btn.click(); clicked = true; break; }
+                }
+                if (!clicked && window.history.length > 1) { window.history.back(); }
               }
-              var selectors = [
-                '.ytp-prev-button',
-                '[aria-label*="Anterior" i]',
-                '[aria-label*="Previous" i]',
-                '[data-testid="control-button-skip-back"]',
-                'button[title*="Previous" i]'
-              ];
-              for (var i = 0; i < selectors.length; i++) {
-                var btn = document.querySelector(selectors[i]);
-                if (btn) { btn.click(); return; }
-              }
-              if (window.history.length > 1) { window.history.back(); }
+              var pushTitle = function(){
+                var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
+                var t = md || document.title || '';
+                if (t && window.ParrotExtBridge) window.ParrotExtBridge.onMediaTitleChanged(t);
+              };
+              [350, 900, 1700, 2600].forEach(function(ms){ setTimeout(pushTitle, ms); });
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)

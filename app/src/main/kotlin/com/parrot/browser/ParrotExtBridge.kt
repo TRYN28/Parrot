@@ -145,6 +145,13 @@ class ParrotExtBridge(
     }
 
     @JavascriptInterface
+    fun onMediaTitleChanged(title: String) {
+        if (title.isNotBlank()) {
+            viewModel.onMediaTitleChanged(title)
+        }
+    }
+
+    @JavascriptInterface
     fun sendNativeMessage(host: String, msgJson: String): String {
         if (host != "com.addocks.bridge") {
             return JSONObject().put("ok", false).put("error", "Host desconocido: $host").toString()
