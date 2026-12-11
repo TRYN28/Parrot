@@ -12,12 +12,32 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
-import android.widget.RemoteViews
+import android.os.Looper
 
 class ParrotMediaService : Service() {
 
     private var mediaSession: MediaSession? = null
+    private val tickerHandler = Handler(Looper.getMainLooper())
+    private var fullTitle: String = "Reproducción en segundo plano"
+    private var currentPlaying: Boolean = true
+    private var currentMuted: Boolean = false
+    private var currentRepeat: Boolean = false
+    private var scrollOffset: Int = 0
+
+    private val tickerRunnable = object : Runnable {
+        override fun run() {
+            if (currentPlaying && fullTitle.length > 20) {
+                val padded = "$fullTitle   •   "
+                scrollOffset = (scrollOffset + 1) % padded.length
+                val doubled = padded + padded
+                val windowText = doubled.substring(scrollOffset, (scrollOffset + 24).coerceAtMost(doubled.length))
+                pushNotificationUpdate(windowText)
+                tickerHandler.postDelayed(this, 380L)
+            }
+        }
+    }
 
     companion object {
         const val CHANNEL_ID = "parrot_media_channel"
@@ -28,6 +48,9 @@ class ParrotMediaService : Service() {
         const val EXTRA_PLAYING = "extra_playing"
         const val EXTRA_MUTED = "extra_muted"
         const val EXTRA_REPEAT = "extra_repeat"
+
+        @Volatile
+        var instance: ParrotMediaService? = null
 
         fun start(context: Context, title: String) {
             update(context, title, isPlaying = true, isMuted = false, isRepeat = false)
@@ -40,6 +63,11 @@ class ParrotMediaService : Service() {
             isMuted: Boolean,
             isRepeat: Boolean
         ) {
+            val running = instance
+            if (running != null) {
+                running.applyState(title, isPlaying, isMuted, isRepeat)
+                return
+            }
             val intent = Intent(context, ParrotMediaService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
@@ -68,6 +96,7 @@ class ParrotMediaService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         mediaSession = MediaSession(this, "ParrotMediaSession").apply {
             isActive = true
             setCallback(object : MediaSession.Callback() {
@@ -88,6 +117,8 @@ class ParrotMediaService : Service() {
     }
 
     override fun onDestroy() {
+        tickerHandler.removeCallbacks(tickerRunnable)
+        if (instance === this) instance = null
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()
@@ -96,6 +127,7 @@ class ParrotMediaService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                tickerHandler.removeCallbacks(tickerRunnable)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -107,11 +139,50 @@ class ParrotMediaService : Service() {
                 val isMuted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
                 val isRepeat = intent?.getBooleanExtra(EXTRA_REPEAT, false) ?: false
                 ensureChannel()
+                fullTitle = title
+                currentPlaying = isPlaying
+                currentMuted = isMuted
+                currentRepeat = isRepeat
+                scrollOffset = 0
                 updateMediaSessionState(title, isPlaying)
                 startForeground(NOTIF_ID, buildMediaNotification(title, isPlaying, isMuted, isRepeat))
+                restartTickerIfNeeded()
             }
         }
         return START_STICKY
+    }
+
+    private fun applyState(
+        title: String,
+        isPlaying: Boolean,
+        isMuted: Boolean,
+        isRepeat: Boolean
+    ) {
+        tickerHandler.post {
+            val clean = title.takeIf { it.isNotBlank() } ?: fullTitle
+            val titleChanged = clean != fullTitle
+            fullTitle = clean
+            currentPlaying = isPlaying
+            currentMuted = isMuted
+            currentRepeat = isRepeat
+            if (titleChanged) scrollOffset = 0
+            pushNotificationUpdate(fullTitle)
+            restartTickerIfNeeded()
+        }
+    }
+
+    private fun restartTickerIfNeeded() {
+        tickerHandler.removeCallbacks(tickerRunnable)
+        if (currentPlaying && fullTitle.length > 20) {
+            tickerHandler.postDelayed(tickerRunnable, 650L)
+        }
+    }
+
+    private fun pushNotificationUpdate(displayTitle: String) {
+        ensureChannel()
+        updateMediaSessionState(displayTitle, currentPlaying)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildMediaNotification(displayTitle, currentPlaying, currentMuted, currentRepeat))
     }
 
     private fun updateMediaSessionState(title: String, isPlaying: Boolean) {
@@ -227,13 +298,7 @@ class ParrotMediaService : Service() {
             append(if (isRepeat) "Repetición" else "Auto")
         }
 
-        val customView = RemoteViews(packageName, R.layout.notification_media_marquee).apply {
-            setTextViewText(R.id.notif_song_title, title)
-            setBoolean(R.id.notif_song_title, "setSelected", true)
-            setTextViewText(R.id.notif_song_status, statusLine)
-        }
-
-        val mediaStyle = Notification.DecoratedMediaCustomViewStyle()
+        val mediaStyle = Notification.MediaStyle()
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
@@ -242,14 +307,13 @@ class ParrotMediaService : Service() {
             .setContentTitle(title)
             .setContentText(statusLine)
             .setContentIntent(openPending)
-            .setCustomContentView(customView)
-            .setCustomBigContentView(customView)
             .setStyle(mediaStyle)
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
             .addAction(repeatAction)
             .addAction(muteAction)
+            .setOnlyAlertOnce(true)
             .setOngoing(isPlaying)
             .build()
     }

@@ -304,7 +304,9 @@ private fun injectBackgroundMediaSpoof(webView: WebView?) {
             var emitTitle = function() {
               try {
                 var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
-                var t = (md || document.title || '').trim();
+                var domEl = document.querySelector('h2.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, ytmusic-player-bar .title, #movie_player .ytp-title-link');
+                var domT = (domEl && domEl.innerText) ? domEl.innerText.trim() : '';
+                var t = (md || domT || document.title || '').trim();
                 if (t && t !== window.__parrotLastSentTitle && window.ParrotExtBridge) {
                   window.__parrotLastSentTitle = t;
                   window.ParrotExtBridge.onMediaTitleChanged(t);

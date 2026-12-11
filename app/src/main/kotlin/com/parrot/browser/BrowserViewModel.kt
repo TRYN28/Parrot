@@ -689,6 +689,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onMediaTitleChanged(rawTitle: String) {
         val clean = rawTitle.trim()
+            .removeSuffix(" - YouTube")
+            .removeSuffix(" - YouTube Music")
+            .trim()
         if (clean.isBlank()) return
         val tabId = _uiState.value.activeTabId
         val prevTitle = _uiState.value.activeTab.title
@@ -717,16 +720,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 var btn = document.querySelector(selectors[i]);
                 if (btn) { btn.click(); break; }
               }
-              var pushTitle = function(){
+              var extractTitle = function(){
                 var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
-                var t = md || document.title || '';
+                var domEl = document.querySelector('h2.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, ytmusic-player-bar .title, #movie_player .ytp-title-link');
+                var domT = (domEl && domEl.innerText) ? domEl.innerText.trim() : '';
+                return (md || domT || document.title || '').trim();
+              };
+              var pushTitle = function(){
+                var t = extractTitle();
                 if (t && window.ParrotExtBridge) window.ParrotExtBridge.onMediaTitleChanged(t);
               };
-              [350, 900, 1700, 2600].forEach(function(ms){ setTimeout(pushTitle, ms); });
+              [350, 850, 1500, 2400, 3500].forEach(function(ms){ setTimeout(pushTitle, ms); });
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
-        syncMediaNotification()
     }
 
     fun previousMediaTrack() {
@@ -751,16 +758,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 if (!clicked && window.history.length > 1) { window.history.back(); }
               }
-              var pushTitle = function(){
+              var extractTitle = function(){
                 var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
-                var t = md || document.title || '';
+                var domEl = document.querySelector('h2.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2, ytmusic-player-bar .title, #movie_player .ytp-title-link');
+                var domT = (domEl && domEl.innerText) ? domEl.innerText.trim() : '';
+                return (md || domT || document.title || '').trim();
+              };
+              var pushTitle = function(){
+                var t = extractTitle();
                 if (t && window.ParrotExtBridge) window.ParrotExtBridge.onMediaTitleChanged(t);
               };
-              [350, 900, 1700, 2600].forEach(function(ms){ setTimeout(pushTitle, ms); });
+              [350, 850, 1500, 2400, 3500].forEach(function(ms){ setTimeout(pushTitle, ms); });
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
-        syncMediaNotification()
     }
 
     fun toggleRepeatMode() {
