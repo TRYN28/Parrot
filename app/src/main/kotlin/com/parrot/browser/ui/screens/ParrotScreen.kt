@@ -18,6 +18,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +77,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1109,45 +1111,70 @@ private fun TabsOverlay(
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        // Chrome 2-Column Tab Grid
+        // Chrome 2-Column Tab Grid with frozen static page previews
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
             gridItems(state.tabs, key = { it.id }) { tab ->
                 val isCurrent = tab.id == state.activeTabId
+                val preview = state.tabPreviews[tab.id]
+                val domain = tab.url
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .substringBefore("/")
+                    .ifBlank { tab.url }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(130.dp)
+                        .height(220.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (isCurrent) colors.primarySoft else colors.surface)
                         .clickable { onSelectTab(tab.id) }
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
+                    // Chrome-style tab card header (icon + title + close button)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isCurrent) colors.primarySoft else colors.surfaceMuted)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (isCurrent) colors.primary.copy(alpha = 0.16f)
+                                    else colors.surface
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (tab.isIncognito) VectorIcons.LockShield else VectorIcons.ParrotMark,
+                                contentDescription = null,
+                                tint = if (isCurrent) colors.primary else colors.textSecondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                         Text(
-                            text = if (tab.isIncognito) "Incógnito" else tab.title,
+                            text = if (tab.isIncognito) "Incógnito" else tab.title.ifBlank { domain },
                             color = if (isCurrent) colors.primary else colors.textPrimary,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(colors.surfaceMuted)
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(colors.surface.copy(alpha = 0.7f))
                                 .clickable { onCloseTab(tab.id) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1155,17 +1182,65 @@ private fun TabsOverlay(
                                 imageVector = VectorIcons.CloseIcon,
                                 contentDescription = null,
                                 tint = colors.textSecondary,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(12.dp)
                             )
                         }
                     }
-                    Text(
-                        text = tab.url.removePrefix("https://").removePrefix("http://"),
-                        color = colors.textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                    // Static webpage preview thumbnail (no reload)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(colors.bg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (preview != null) {
+                            Image(
+                                bitmap = preview,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.surface.copy(alpha = 0.88f))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = domain,
+                                    color = colors.textPrimary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (tab.isIncognito) VectorIcons.LockShield else VectorIcons.ParrotMark,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Text(
+                                    text = domain,
+                                    color = colors.textSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

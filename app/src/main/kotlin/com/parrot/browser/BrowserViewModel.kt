@@ -3,6 +3,8 @@ package com.parrot.browser
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -13,6 +15,8 @@ import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -58,6 +62,7 @@ data class BrowserUiState(
     ),
     val closedTabs: List<BrowserTab> = emptyList(),
     val activeTabId: String = "tab-1",
+    val tabPreviews: Map<String, ImageBitmap> = emptyMap(),
     val activeOverlay: BrowserOverlay = BrowserOverlay.NONE,
     val extensions: List<ExtensionInfo> = emptyList(),
     val bookmarks: List<BookmarkItem> = defaultBookmarks(),
@@ -1204,12 +1209,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setOverlay(overlay: BrowserOverlay) {
-        if (overlay == BrowserOverlay.SETTINGS) {
+        if (overlay == BrowserOverlay.TABS) {
+            captureTabPreview(_uiState.value.activeTabId)
+        } else if (overlay == BrowserOverlay.SETTINGS) {
             refreshAccountStatus()
         } else if (overlay == BrowserOverlay.EXTENSIONS) {
             refreshExtensions()
         }
         _uiState.update { it.copy(activeOverlay = overlay) }
+    }
+
+    fun captureTabPreview(tabId: String = _uiState.value.activeTabId) {
+        val wv = webViews[tabId] ?: return
+        if (wv.width <= 0 || wv.height <= 0) return
+        try {
+            val targetWidth = 360
+            val scale = targetWidth.toFloat() / wv.width.toFloat()
+            val targetHeight = (wv.height * scale).toInt().coerceIn(200, 640)
+            val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            canvas.scale(scale, scale)
+            wv.draw(canvas)
+            val img = bmp.asImageBitmap()
+            _uiState.update { state ->
+                state.copy(tabPreviews = state.tabPreviews + (tabId to img))
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     fun dismissStatusMessage() {
@@ -1325,6 +1351,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun newTab(url: String? = null, isIncognito: Boolean = false) {
+        captureTabPreview(_uiState.value.activeTabId)
         val targetUrl = url ?: _uiState.value.searchEngine.homeUrl
         val id = "tab-${UUID.randomUUID().toString().take(8)}"
         val tab = BrowserTab(
@@ -1343,6 +1370,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tabId: String) {
+        if (tabId != _uiState.value.activeTabId) {
+            captureTabPreview(_uiState.value.activeTabId)
+        }
         _uiState.update { it.copy(activeTabId = tabId, activeOverlay = BrowserOverlay.NONE) }
     }
 
@@ -1358,6 +1388,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 state.closedTabs
             }
+            val nextPreviews = state.tabPreviews - tabId
             val remaining = state.tabs.filterNot { it.id == tabId }
             if (remaining.isEmpty()) {
                 val fresh = BrowserTab(
@@ -1365,10 +1396,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     title = state.searchEngine.label,
                     url = state.searchEngine.homeUrl
                 )
-                state.copy(tabs = listOf(fresh), activeTabId = fresh.id, closedTabs = nextClosed)
+                state.copy(tabs = listOf(fresh), activeTabId = fresh.id, closedTabs = nextClosed, tabPreviews = nextPreviews)
             } else {
                 val nextActive = if (state.activeTabId == tabId) remaining.last().id else state.activeTabId
-                state.copy(tabs = remaining, activeTabId = nextActive, closedTabs = nextClosed)
+                state.copy(tabs = remaining, activeTabId = nextActive, closedTabs = nextClosed, tabPreviews = nextPreviews)
             }
         }
     }
