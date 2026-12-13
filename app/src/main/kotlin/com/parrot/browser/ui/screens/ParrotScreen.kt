@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -275,13 +276,17 @@ fun ParrotBrowserScreen(
                         DropdownMenu(
                             expanded = adDockMenuExpanded,
                             onDismissRequest = { adDockMenuExpanded = false },
+                            offset = DpOffset((-12).dp, 8.dp),
+                            shape = RoundedCornerShape(20.dp),
                             containerColor = colors.surface,
-                            modifier = Modifier.width(336.dp)
+                            modifier = Modifier.width(324.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(500.dp)
+                                    .height(480.dp)
+                                    .padding(horizontal = 4.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                             ) {
                                 ExtensionPopupWebView(
                                     modifier = Modifier.fillMaxSize(),

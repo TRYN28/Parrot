@@ -31,9 +31,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnPickElement = document.getElementById('btnPickElement');
 
   const tabBtnControl = document.getElementById('tabBtnControl');
+  const tabBtnOptions = document.getElementById('tabBtnOptions');
   const tabBtnStyle = document.getElementById('tabBtnStyle');
   const tabBtnSites = document.getElementById('tabBtnSites');
   const panelControl = document.getElementById('panelControl');
+  const panelOptions = document.getElementById('panelOptions');
   const panelStyle = document.getElementById('panelStyle');
   const panelSites = document.getElementById('panelSites');
 
@@ -109,6 +111,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function switchTab(target) {
     const map = [
       [tabBtnControl, panelControl, 'control'],
+      [tabBtnOptions, panelOptions, 'options'],
       [tabBtnStyle, panelStyle, 'style'],
       [tabBtnSites, panelSites, 'sites']
     ];
@@ -121,6 +124,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   tabBtnControl.addEventListener('click', () => switchTab('control'));
+  if (tabBtnOptions) tabBtnOptions.addEventListener('click', () => switchTab('options'));
   tabBtnStyle.addEventListener('click', () => switchTab('style'));
   tabBtnSites.addEventListener('click', () => switchTab('sites'));
 

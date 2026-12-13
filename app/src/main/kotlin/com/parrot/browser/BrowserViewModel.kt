@@ -335,7 +335,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun installBundledAdDockIfNeeded(app: Application) {
         val targetDir = File(extensionsDir, "addocks_ext")
         val metaFile = File(targetDir, "parrot_meta.json")
-        val mobileMarker = File(targetDir, ".mobile_v4")
+        val mobileMarker = File(targetDir, ".mobile_v5")
         if (metaFile.exists() && mobileMarker.exists()) return
 
         runCatching {

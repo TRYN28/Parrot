@@ -455,6 +455,12 @@ fun ExtensionPopupWebView(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotExtBridge")
+                isVerticalScrollBarEnabled = true
+                isNestedScrollingEnabled = true
+                setOnTouchListener { v, _ ->
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    false
+                }
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -503,6 +509,7 @@ fun ExtensionPopupWebView(
                         padding: 6px 9px !important;
                       }
                       .section-header { margin-bottom: 6px !important; }
+                      .scrollable-options { max-height: none !important; overflow: visible !important; }
                     </style>
                     """.trimIndent()
                 } else {
@@ -543,6 +550,7 @@ fun ExtensionPopupWebView(
                         padding: 6px 9px !important;
                       }
                       .section-header { margin-bottom: 6px !important; }
+                      .scrollable-options { max-height: none !important; overflow: visible !important; }
                     </style>
                     """.trimIndent()
                 }
