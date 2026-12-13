@@ -87,6 +87,13 @@ data class BrowserUiState(
     val isDefaultBrowser: Boolean = false,
     val defaultBrowserPromptDismissed: Boolean = false,
     val showDefaultExtIcon: Boolean = true,
+    val ytDownloadSheetVisible: Boolean = false,
+    val ytDownloadLoading: Boolean = false,
+    val ytDownloadTitle: String = "",
+    val ytDownloadUrl: String = "",
+    val ytAudioOptions: List<Pair<String, String>> = emptyList(),
+    val ytVideoOptions: List<Pair<String, String>> = emptyList(),
+    val ytDownloadError: String? = null,
     val rewardsAutoEnabled: Boolean = false,
     val rewardsDailyNotifEnabled: Boolean = true,
     val rewardsMobileSearches: Int = 20,
@@ -1353,6 +1360,82 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             openExtensionPopup(target)
         } else {
             setOverlay(BrowserOverlay.EXTENSIONS)
+        }
+    }
+
+    fun isYouTubeWatchUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return (lower.contains("youtube.com/") && (lower.contains("v=") || lower.contains("/shorts/") || lower.contains("/live/") || lower.contains("/embed/"))) ||
+            lower.contains("youtu.be/")
+    }
+
+    fun openYouTubeDownloadSheet(url: String = _uiState.value.activeTab.url) {
+        _uiState.update {
+            it.copy(
+                ytDownloadSheetVisible = true,
+                ytDownloadLoading = true,
+                ytDownloadUrl = url,
+                ytDownloadTitle = _uiState.value.activeTab.title,
+                ytDownloadError = null,
+                ytAudioOptions = emptyList(),
+                ytVideoOptions = emptyList()
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bridge = ParrotExtBridge(getApplication(), this@BrowserViewModel)
+            val raw = bridge.fetchYouTubeFormats(url)
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (json != null && json.optBoolean("ok", false)) {
+                val audioList = mutableListOf<Pair<String, String>>()
+                json.optJSONArray("audioOptions")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        audioList.add(o.optString("id") to o.optString("label"))
+                    }
+                }
+                val videoList = mutableListOf<Pair<String, String>>()
+                json.optJSONArray("videoOptions")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        videoList.add(o.optString("id") to o.optString("label"))
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        ytDownloadLoading = false,
+                        ytDownloadTitle = json.optString("title", it.ytDownloadTitle),
+                        ytAudioOptions = audioList,
+                        ytVideoOptions = videoList
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        ytDownloadLoading = false,
+                        ytDownloadError = json?.optString("error") ?: "No se pudieron obtener los formatos."
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeYouTubeDownloadSheet() {
+        _uiState.update { it.copy(ytDownloadSheetVisible = false) }
+    }
+
+    fun startYouTubeMediaDownload(optionId: String) {
+        val url = _uiState.value.ytDownloadUrl
+        _uiState.update { it.copy(ytDownloadSheetVisible = false, statusMessage = "Iniciando descarga ($optionId)...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bridge = ParrotExtBridge(getApplication(), this@BrowserViewModel)
+            val raw = bridge.downloadYouTubeMedia(url, optionId, "none")
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            val msg = if (json?.optBoolean("ok", false) == true) {
+                "Descargando en ${json.optString("file", "Descargas/AdDock")}"
+            } else {
+                json?.optString("error") ?: "Error al iniciar la descarga."
+            }
+            _uiState.update { it.copy(statusMessage = msg) }
         }
     }
 

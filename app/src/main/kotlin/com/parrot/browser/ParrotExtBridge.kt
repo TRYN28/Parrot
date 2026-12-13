@@ -248,7 +248,7 @@ class ParrotExtBridge(
         return null
     }
 
-    private fun fetchYouTubeFormats(url: String): String {
+    internal fun fetchYouTubeFormats(url: String): String {
         val videoId = extractYouTubeVideoId(url)
             ?: return JSONObject().put("ok", false).put("error", "URL de YouTube inválida").toString()
 
@@ -311,7 +311,7 @@ class ParrotExtBridge(
         }
     }
 
-    private fun downloadYouTubeMedia(url: String, optionId: String, upscaleMode: String): String {
+    internal fun downloadYouTubeMedia(url: String, optionId: String, upscaleMode: String): String {
         val videoId = extractYouTubeVideoId(url)
             ?: return JSONObject().put("ok", false).put("error", "URL de YouTube inválida").toString()
 

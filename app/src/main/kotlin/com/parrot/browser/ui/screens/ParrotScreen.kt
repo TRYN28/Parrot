@@ -7,10 +7,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.scale
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -795,12 +800,25 @@ fun ParrotBrowserScreen(
             }
             }
 
-            // Floating Mini-Window (top small) + Headphones (bottom) ONLY on media/music sites
+            // Floating Green YouTube Download + Mini-Window + Headphones
             val showMediaControls = !state.isInPipMode &&
                 state.activeOverlay == BrowserOverlay.NONE &&
                 state.readerArticle == null &&
                 state.activePopupExt == null &&
                 viewModel.isMediaSiteUrl(activeTab.url)
+            val showGreenYouTubeDownload = !state.isInPipMode &&
+                state.activeOverlay == BrowserOverlay.NONE &&
+                state.readerArticle == null &&
+                state.activePopupExt == null &&
+                viewModel.isYouTubeWatchUrl(activeTab.url)
+
+            val pulseTransition = rememberInfiniteTransition(label = "ytDownloadPulse")
+            val pulseScale by pulseTransition.animateFloat(
+                initialValue = 0.88f,
+                targetValue = 1.24f,
+                animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+                label = "ytDownloadDotScale"
+            )
 
             val headphonesBg by animateColorAsState(
                 targetValue = if (state.backgroundPlaybackEnabled) colors.primary else colors.surface.copy(alpha = 0.94f),
@@ -818,15 +836,53 @@ fun ParrotBrowserScreen(
                     .align(Alignment.BottomEnd)
                     .padding(end = 14.dp, bottom = 18.dp)
             ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showMediaControls,
-                    enter = fadeIn(tween(220)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                    exit = fadeOut(tween(160)) + scaleOut(tween(160))
-                ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Animated Green Download Button with Notification Badge when a YouTube song/video is detected
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showGreenYouTubeDownload,
+                        enter = fadeIn(tween(240)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
+                        exit = fadeOut(tween(160)) + scaleOut(tween(160))
+                    ) {
+                        Box(modifier = Modifier.size(44.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .align(Alignment.Center)
+                                    .clip(RoundedCornerShape(21.dp))
+                                    .background(Color(0xFF288E56))
+                                    .clickable { viewModel.openYouTubeDownloadSheet(activeTab.url) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = VectorIcons.DownloadArrow,
+                                    contentDescription = "Descargar música o video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .align(Alignment.TopEnd)
+                                    .scale(pulseScale)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF63E69A))
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showMediaControls,
+                        enter = fadeIn(tween(220)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
+                        exit = fadeOut(tween(160)) + scaleOut(tween(160))
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                     // Small Mini-Window (PiP) button above Headphones
                     Box(
                         modifier = Modifier
@@ -861,6 +917,16 @@ fun ParrotBrowserScreen(
                     }
                 }
                 }
+                }
+            }
+
+            // Native YouTube Music / Video Download Quality Sheet (with best/worst explanations)
+            if (state.ytDownloadSheetVisible) {
+                YouTubeDownloadSheet(
+                    state = state,
+                    onSelectOption = { viewModel.startYouTubeMediaDownload(it) },
+                    onDismiss = { viewModel.closeYouTubeDownloadSheet() }
+                )
             }
 
             // Reader Mode Overlay
@@ -2532,6 +2598,195 @@ private fun SettingsOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeDownloadSheet(
+    state: BrowserUiState,
+    onSelectOption: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                .background(colors.bg)
+                .clickable(enabled = false) {}
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Descargar música o video",
+                        color = colors.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = state.ytDownloadTitle.ifBlank { "YouTube" },
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary, onDismiss)
+            }
+
+            if (state.ytDownloadLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Analizando calidades disponibles...",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            } else if (state.ytDownloadError != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.dangerSoft)
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = state.ytDownloadError,
+                        color = colors.danger,
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Text(
+                            text = "Música y Audio",
+                            color = Color(0xFF288E56),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
+                    items(state.ytAudioOptions, key = { "a_${it.first}" }) { (id, label) ->
+                        val hint = when (id) {
+                            "audio_min" -> "Menor calidad y peso mínimo · ideal si tienes poco espacio."
+                            "audio_128" -> "Equilibrado · buena calidad diaria sin ocupar mucho."
+                            "audio_320" -> "Alta calidad · sonido muy nítido recomendado para audífonos."
+                            "audio_opus" -> "Óptimo nativo · mejor relación calidad/peso directa de YouTube."
+                            "audio_flac" -> "Máxima fidelidad sin pérdida · archivo grande."
+                            "audio_wav" -> "Sin compresión (estudio) · máxima calidad, archivo más pesado."
+                            else -> "Formato de audio compatible."
+                        }
+                        DownloadQualityOptionRow(
+                            title = label,
+                            subtitle = hint,
+                            accent = Color(0xFF288E56),
+                            onClick = { onSelectOption(id) }
+                        )
+                    }
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Video (MP4)",
+                            color = colors.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                    }
+                    items(state.ytVideoOptions, key = { "v_${it.first}" }) { (id, label) ->
+                        val h = id.removePrefix("video_").toIntOrNull()
+                        val hint = when {
+                            id == "video_min" || (h != null && h <= 360) ->
+                                "Menor calidad · archivo ligero para ahorrar datos."
+                            h != null && h <= 720 ->
+                                "Calidad equilibrada HD · buena imagen con tamaño moderado."
+                            else ->
+                                "Mejor calidad / máxima nitidez · archivo más pesado."
+                        }
+                        DownloadQualityOptionRow(
+                            title = label,
+                            subtitle = hint,
+                            accent = colors.primary,
+                            onClick = { onSelectOption(id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadQualityOptionRow(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = VectorIcons.DownloadArrow,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                fontSize = 11.sp
+            )
         }
     }
 }
