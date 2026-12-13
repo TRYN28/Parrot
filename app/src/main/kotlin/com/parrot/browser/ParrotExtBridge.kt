@@ -251,29 +251,35 @@ class ParrotExtBridge(
     }
 
     private fun queryInnertubePlayer(videoId: String): JSONObject? {
-        queryWebViewPlayerResponse(videoId)?.let { return it }
         val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
         val clients = listOf(
+            // 1. Unauthenticated ANDROID_VR (no web cookies — web cookies without SAPISIDHASH cause 400/LOGIN_REQUIRED)
             InnertubeClient(
                 "ANDROID_VR",
                 "1.60.19",
                 "28",
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            ),
+            ) to false,
             InnertubeClient(
                 "ANDROID",
                 "19.09.37",
                 "3",
                 "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
-            ),
+            ) to false,
             InnertubeClient(
                 "IOS",
                 "19.45.4",
                 "5",
                 "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)"
-            )
+            ) to false,
+            InnertubeClient(
+                "ANDROID_VR",
+                "1.60.19",
+                "28",
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            ) to true
         )
-        for (c in clients) {
+        for ((c, sendCookies) in clients) {
             val result = runCatching {
                 val endpoint = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 val payload = JSONObject().apply {
@@ -300,7 +306,7 @@ class ParrotExtBridge(
                     setRequestProperty("X-YouTube-Client-Name", c.idHeader)
                     setRequestProperty("X-YouTube-Client-Version", c.version)
                     setRequestProperty("Origin", "https://www.youtube.com")
-                    if (cookies.isNotBlank()) {
+                    if (sendCookies && cookies.isNotBlank()) {
                         setRequestProperty("Cookie", cookies)
                     }
                 }
@@ -316,6 +322,57 @@ class ParrotExtBridge(
                 if (hasDirectUrl) json else null
             }.getOrNull()
             if (result != null) return result
+        }
+        queryWebViewPlayerResponse(videoId)?.let { return it }
+        return queryPipedFallback(videoId)
+    }
+
+    private fun queryPipedFallback(videoId: String): JSONObject? {
+        val hosts = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://api.piped.private.coffee"
+        )
+        for (host in hosts) {
+            val res = runCatching {
+                val conn = (URL("$host/streams/$videoId").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10000
+                    readTimeout = 12000
+                    setRequestProperty("User-Agent", "ParrotBrowser/1.0")
+                }
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val raw = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val formats = JSONArray()
+                val adaptive = JSONArray()
+                raw.optJSONArray("videoStreams")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val s = arr.getJSONObject(i)
+                        val url = s.optString("url")
+                        if (url.isBlank()) continue
+                        val h = s.optInt("height", 0)
+                        val mime = s.optString("mimeType", "video/mp4")
+                        val entry = JSONObject().put("url", url).put("height", h).put("mimeType", mime)
+                        if (!s.optBoolean("videoOnly", true)) formats.put(entry) else adaptive.put(entry)
+                    }
+                }
+                raw.optJSONArray("audioStreams")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val s = arr.getJSONObject(i)
+                        val url = s.optString("url")
+                        if (url.isBlank()) continue
+                        adaptive.put(
+                            JSONObject()
+                                .put("url", url)
+                                .put("bitrate", s.optInt("bitrate", 128000))
+                                .put("mimeType", s.optString("mimeType", "audio/mp4"))
+                        )
+                    }
+                }
+                if (formats.length() == 0 && adaptive.length() == 0) return@runCatching null
+                JSONObject()
+                    .put("videoDetails", JSONObject().put("title", raw.optString("title", "YouTube")))
+                    .put("streamingData", JSONObject().put("formats", formats).put("adaptiveFormats", adaptive))
+            }.getOrNull()
+            if (res != null) return res
         }
         return null
     }
