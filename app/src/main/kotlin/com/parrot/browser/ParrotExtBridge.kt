@@ -4,11 +4,14 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ParrotExtBridge(
     private val context: Context,
@@ -208,7 +211,48 @@ class ParrotExtBridge(
         val ua: String
     )
 
+    private fun queryWebViewPlayerResponse(videoId: String): JSONObject? {
+        val wv = viewModel.webViews[viewModel.uiState.value.activeTabId] ?: return null
+        val latch = CountDownLatch(1)
+        var rawResult: String? = null
+        val js = """
+            (function(){
+              try {
+                var r = window.ytInitialPlayerResponse || (window.ytplayer && window.ytplayer.config && window.ytplayer.config.args && window.ytplayer.config.args.raw_player_response);
+                if (typeof r === 'string') r = JSON.parse(r);
+                if (r && r.streamingData && r.videoDetails && r.videoDetails.videoId === '$videoId') {
+                  return JSON.stringify(r);
+                }
+              } catch(e){}
+              return '';
+            })();
+        """.trimIndent()
+        wv.post {
+            wv.evaluateJavascript(js) { res ->
+                rawResult = res
+                latch.countDown()
+            }
+        }
+        latch.await(3, TimeUnit.SECONDS)
+        val raw = rawResult?.trim() ?: return null
+        if (raw.isBlank() || raw == "null" || raw == "\"\"") return null
+        val unescaped = runCatching { JSONArray("[$raw]").getString(0) }.getOrNull() ?: return null
+        if (unescaped.isBlank()) return null
+        return runCatching {
+            val json = JSONObject(unescaped)
+            val streaming = json.optJSONObject("streamingData")
+            val hasDirectUrl = (streaming?.optJSONArray("formats")?.let { arr ->
+                (0 until arr.length()).any { arr.getJSONObject(it).has("url") }
+            } == true) || (streaming?.optJSONArray("adaptiveFormats")?.let { arr ->
+                (0 until arr.length()).any { arr.getJSONObject(it).has("url") }
+            } == true)
+            if (hasDirectUrl) json else null
+        }.getOrNull()
+    }
+
     private fun queryInnertubePlayer(videoId: String): JSONObject? {
+        queryWebViewPlayerResponse(videoId)?.let { return it }
+        val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
         val clients = listOf(
             InnertubeClient(
                 "ANDROID_VR",
@@ -256,6 +300,9 @@ class ParrotExtBridge(
                     setRequestProperty("X-YouTube-Client-Name", c.idHeader)
                     setRequestProperty("X-YouTube-Client-Version", c.version)
                     setRequestProperty("Origin", "https://www.youtube.com")
+                    if (cookies.isNotBlank()) {
+                        setRequestProperty("Cookie", cookies)
+                    }
                 }
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode !in 200..299) return@runCatching null
