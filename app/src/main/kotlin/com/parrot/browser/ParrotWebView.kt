@@ -486,7 +486,23 @@ fun ExtensionPopupWebView(
                         border: none !important;
                         box-shadow: none !important;
                       }
-                      .card, .section, .dev-dl-card { border-radius: 14px !important; }
+                      body {
+                        padding: 8px 10px !important;
+                        font-size: 12px !important;
+                      }
+                      .card, .section, .dev-dl-card {
+                        border-radius: 12px !important;
+                        padding: 9px 10px !important;
+                        margin-bottom: 8px !important;
+                      }
+                      .stats-grid, .toggle-list { gap: 6px !important; }
+                      .stat-card, .toggle-row { padding: 7px 9px !important; }
+                      .flat-btn, .dev-dl-select, input {
+                        min-height: 34px !important;
+                        font-size: 12px !important;
+                        padding: 6px 9px !important;
+                      }
+                      .section-header { margin-bottom: 6px !important; }
                     </style>
                     """.trimIndent()
                 } else {
@@ -510,7 +526,23 @@ fun ExtensionPopupWebView(
                         border: none !important;
                         box-shadow: none !important;
                       }
-                      .card, .section, .dev-dl-card { border-radius: 14px !important; }
+                      body {
+                        padding: 8px 10px !important;
+                        font-size: 12px !important;
+                      }
+                      .card, .section, .dev-dl-card {
+                        border-radius: 12px !important;
+                        padding: 9px 10px !important;
+                        margin-bottom: 8px !important;
+                      }
+                      .stats-grid, .toggle-list { gap: 6px !important; }
+                      .stat-card, .toggle-row { padding: 7px 9px !important; }
+                      .flat-btn, .dev-dl-select, input {
+                        min-height: 34px !important;
+                        font-size: 12px !important;
+                        padding: 6px 9px !important;
+                      }
+                      .section-header { margin-bottom: 6px !important; }
                     </style>
                     """.trimIndent()
                 }

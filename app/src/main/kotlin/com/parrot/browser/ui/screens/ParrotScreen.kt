@@ -126,6 +126,7 @@ fun ParrotBrowserScreen(
     var addressValue by remember(activeTab.id) { mutableStateOf(TextFieldValue(activeTab.url)) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var chromeMenuExpanded by remember { mutableStateOf(false) }
+    var adDockMenuExpanded by remember { mutableStateOf(false) }
     val defaultBrowserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -243,22 +244,53 @@ fun ParrotBrowserScreen(
             }
 
             if (state.showDefaultExtIcon) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (state.activePopupExt != null) colors.primarySoft else colors.surfaceMuted
+                val adDockExt = state.extensions.firstOrNull { it.id == "addocks_ext" }
+                    ?: state.extensions.firstOrNull { it.enabled && it.popupPath != null }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (adDockMenuExpanded) colors.primarySoft else colors.surfaceMuted
+                            )
+                            .clickable {
+                                if (adDockExt != null) {
+                                    adDockMenuExpanded = !adDockMenuExpanded
+                                } else {
+                                    viewModel.setOverlay(BrowserOverlay.EXTENSIONS)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_addocks_ext),
+                            contentDescription = "AdDock",
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(5.dp))
                         )
-                        .clickable { viewModel.openDefaultExtensionPopup() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = VectorIcons.PuzzleExtension,
-                        contentDescription = null,
-                        tint = if (state.activePopupExt != null) colors.primary else colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    }
+                    if (adDockExt != null) {
+                        DropdownMenu(
+                            expanded = adDockMenuExpanded,
+                            onDismissRequest = { adDockMenuExpanded = false },
+                            containerColor = colors.surface,
+                            modifier = Modifier.width(336.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(500.dp)
+                            ) {
+                                ExtensionPopupWebView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    ext = adDockExt,
+                                    viewModel = viewModel
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
