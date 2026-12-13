@@ -99,6 +99,11 @@ class ParrotExtBridge(
     }
 
     @JavascriptInterface
+    fun onMediaPlaybackStateChanged(hasMedia: Boolean, isPlaying: Boolean) {
+        viewModel.onWebMediaPlaybackStateChanged(hasMedia, isPlaying)
+    }
+
+    @JavascriptInterface
     fun queryYouTubeTabUrl(): String {
         val state = viewModel.uiState.value
         fun isYt(u: String): Boolean {

@@ -53,7 +53,8 @@ data class BrowserUiState(
     val backgroundPlaybackEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
     val isInPipMode: Boolean = false,
-    val isPipPlaying: Boolean = true,
+    val isPipPlaying: Boolean = false,
+    val hasActiveMedia: Boolean = false,
     val isMediaMuted: Boolean = false,
     val isRepeatEnabled: Boolean = false,
     val developerMode: Boolean = false,
@@ -585,11 +586,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setBackgroundPlaybackEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("bg_playback", enabled).apply()
         _uiState.update { it.copy(backgroundPlaybackEnabled = enabled) }
-        if (!enabled) {
-            ParrotMediaService.stop(getApplication())
-        } else {
-            ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
-        }
+        syncMediaNotification()
+    }
+
+    fun onWebMediaPlaybackStateChanged(hasMedia: Boolean, isPlaying: Boolean) {
+        val prev = _uiState.value
+        if (prev.hasActiveMedia == hasMedia && prev.isPipPlaying == isPlaying) return
+        _uiState.update { it.copy(hasActiveMedia = hasMedia, isPipPlaying = isPlaying) }
+        syncMediaNotification()
     }
 
     fun activateBackgroundAudioNow() {
@@ -909,7 +913,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun syncMediaNotification() {
         val s = _uiState.value
-        if (s.backgroundPlaybackEnabled) {
+        if (s.backgroundPlaybackEnabled && s.hasActiveMedia) {
             ParrotMediaService.update(
                 context = getApplication(),
                 title = s.activeTab.title,
@@ -917,6 +921,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 isMuted = s.isMediaMuted,
                 isRepeat = s.isRepeatEnabled
             )
+        } else {
+            ParrotMediaService.stop(getApplication())
         }
     }
 

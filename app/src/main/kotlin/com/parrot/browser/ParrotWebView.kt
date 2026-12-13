@@ -387,6 +387,8 @@ private fun injectBackgroundMediaSpoof(webView: WebView?) {
           });
           if (!window.__parrotTitleWatcher) {
             window.__parrotLastSentTitle = '';
+            window.__parrotLastMediaSig = '';
+            window.__parrotEverPlayed = false;
             var emitTitle = function() {
               try {
                 var md = (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || '';
@@ -397,9 +399,21 @@ private fun injectBackgroundMediaSpoof(webView: WebView?) {
                   window.__parrotLastSentTitle = t;
                   window.ParrotExtBridge.onMediaTitleChanged(t);
                 }
+                var els = Array.from(document.querySelectorAll('video,audio'));
+                var isPlaying = els.some(function(m){ return !m.paused && !m.ended && m.currentTime > 0; });
+                if (isPlaying) window.__parrotEverPlayed = true;
+                var hasMedia = els.length > 0 && window.__parrotEverPlayed;
+                var sig = hasMedia + ':' + isPlaying;
+                if (sig !== window.__parrotLastMediaSig && window.ParrotExtBridge && typeof window.ParrotExtBridge.onMediaPlaybackStateChanged === 'function') {
+                  window.__parrotLastMediaSig = sig;
+                  window.ParrotExtBridge.onMediaPlaybackStateChanged(hasMedia, isPlaying);
+                }
               } catch(e){}
             };
             window.__parrotTitleWatcher = setInterval(emitTitle, 900);
+            document.addEventListener('play', emitTitle, true);
+            document.addEventListener('pause', emitTitle, true);
+            document.addEventListener('ended', emitTitle, true);
             var titleEl = document.querySelector('title');
             if (titleEl && window.MutationObserver) {
               new MutationObserver(emitTitle).observe(titleEl, { childList: true, characterData: true, subtree: true });

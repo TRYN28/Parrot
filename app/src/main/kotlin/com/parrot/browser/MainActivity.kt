@@ -242,7 +242,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val state = viewModel.uiState.value
-        if (state.backgroundPlaybackEnabled) {
+        if (state.backgroundPlaybackEnabled && state.hasActiveMedia && state.isPipPlaying) {
             ParrotMediaService.start(this, state.activeTab.title)
         }
         val url = state.activeTab.url.lowercase()
