@@ -85,6 +85,7 @@ data class BrowserUiState(
     val updateDismissed: Boolean = false,
     val isDefaultBrowser: Boolean = false,
     val defaultBrowserPromptDismissed: Boolean = false,
+    val showDefaultExtIcon: Boolean = true,
     val rewardsAutoEnabled: Boolean = false,
     val rewardsDailyNotifEnabled: Boolean = true,
     val rewardsMobileSearches: Int = 20,
@@ -132,7 +133,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         refreshDefaultBrowserStatus()
         _uiState.update {
             it.copy(
-                defaultBrowserPromptDismissed = prefs.getBoolean("default_browser_prompt_dismissed", false)
+                defaultBrowserPromptDismissed = prefs.getBoolean("default_browser_prompt_dismissed", false),
+                showDefaultExtIcon = prefs.getBoolean("show_default_ext_toolbar_icon", true)
             )
         }
         checkForUpdates(manual = false)
@@ -332,7 +334,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun installBundledAdDockIfNeeded(app: Application) {
         val targetDir = File(extensionsDir, "addocks_ext")
         val metaFile = File(targetDir, "parrot_meta.json")
-        val mobileMarker = File(targetDir, ".mobile_v3")
+        val mobileMarker = File(targetDir, ".mobile_v4")
         if (metaFile.exists() && mobileMarker.exists()) return
 
         runCatching {
@@ -1331,6 +1333,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun dismissStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun setShowDefaultExtIcon(enabled: Boolean) {
+        prefs.edit().putBoolean("show_default_ext_toolbar_icon", enabled).apply()
+        _uiState.update { it.copy(showDefaultExtIcon = enabled) }
+    }
+
+    fun openDefaultExtensionPopup() {
+        val target = _uiState.value.extensions.firstOrNull { it.id == "addocks_ext" && it.popupPath != null }
+            ?: _uiState.value.extensions.firstOrNull { it.enabled && it.popupPath != null }
+        if (target != null) {
+            openExtensionPopup(target)
+        } else {
+            setOverlay(BrowserOverlay.EXTENSIONS)
+        }
     }
 
     fun openExtensionPopup(ext: ExtensionInfo) {

@@ -5,6 +5,12 @@
   const NATIVE_HOST = 'com.addocks.bridge';
 
   async function getActiveTabUrl() {
+    if (window.ParrotExtBridge && typeof window.ParrotExtBridge.queryYouTubeTabUrl === 'function') {
+      try {
+        const ytUrl = window.ParrotExtBridge.queryYouTubeTabUrl();
+        if (ytUrl) return ytUrl;
+      } catch (_) {}
+    }
     if (window.AdDockActiveTabUrl) return window.AdDockActiveTabUrl;
     try {
       const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -23,7 +29,7 @@
     try {
       const u = new URL(url);
       isYouTubeVideo =
-        (u.hostname.includes('youtube.com') && (u.searchParams.has('v') || u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/watch'))) ||
+        (u.hostname.includes('youtube.com') && (u.searchParams.has('v') || u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/live/') || u.pathname.startsWith('/embed/') || u.pathname.startsWith('/watch'))) ||
         u.hostname === 'youtu.be';
     } catch (_) {}
 

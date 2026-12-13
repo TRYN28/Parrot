@@ -450,10 +450,61 @@ fun ExtensionPopupWebView(
                 }
                 val rawHtml = runCatching { popupFile.readText() }.getOrDefault("<html><body>No encontrado</body></html>")
                 val polyfill = RustCore.getExtensionPolyfill(ext.id)
-                val injectedHtml = if (polyfill.isNotBlank() && rawHtml.contains("<head>")) {
-                    rawHtml.replaceFirst("<head>", "<head><script>$polyfill</script>")
+                val isDark = viewModel.uiState.value.isDarkTheme
+                val themeCss = if (isDark) {
+                    """
+                    <style id="parrot-theme-override">
+                      :root, body, body[data-theme], body[data-accent] {
+                        --bg-primary: #171819 !important;
+                        --bg-surface: #212325 !important;
+                        --bg-surface-alt: #2A2D30 !important;
+                        --bg-hover: #34383B !important;
+                        --accent-muted: #D96B64 !important;
+                        --accent-muted-hover: #E07D77 !important;
+                        --switch-on: #D96B64 !important;
+                        --switch-off: #34383B !important;
+                        --text-main: #E6E8E7 !important;
+                        --text-secondary: #9EA2A0 !important;
+                        --text-muted: #9EA2A0 !important;
+                        --danger-muted: #D4746E !important;
+                      }
+                      body, .card, .section, .dev-dl-card, .flat-btn, select, input {
+                        border: none !important;
+                        box-shadow: none !important;
+                      }
+                      .card, .section, .dev-dl-card { border-radius: 14px !important; }
+                    </style>
+                    """.trimIndent()
                 } else {
-                    "<script>$polyfill</script>$rawHtml"
+                    """
+                    <style id="parrot-theme-override">
+                      :root, body, body[data-theme], body[data-accent] {
+                        --bg-primary: #F7F6F3 !important;
+                        --bg-surface: #FFFFFF !important;
+                        --bg-surface-alt: #EDEBE7 !important;
+                        --bg-hover: #E2DFDA !important;
+                        --accent-muted: #C43E37 !important;
+                        --accent-muted-hover: #D45049 !important;
+                        --switch-on: #C43E37 !important;
+                        --switch-off: #E2DFDA !important;
+                        --text-main: #232524 !important;
+                        --text-secondary: #616462 !important;
+                        --text-muted: #616462 !important;
+                        --danger-muted: #B54A43 !important;
+                      }
+                      body, .card, .section, .dev-dl-card, .flat-btn, select, input {
+                        border: none !important;
+                        box-shadow: none !important;
+                      }
+                      .card, .section, .dev-dl-card { border-radius: 14px !important; }
+                    </style>
+                    """.trimIndent()
+                }
+                val headInjection = "<script>$polyfill</script>$themeCss"
+                val injectedHtml = when {
+                    rawHtml.contains("</head>") -> rawHtml.replaceFirst("</head>", "$headInjection</head>")
+                    rawHtml.contains("<head>") -> rawHtml.replaceFirst("<head>", "<head>$headInjection")
+                    else -> "$headInjection$rawHtml"
                 }
                 val baseDirUrl = "file://${popupFile.parentFile?.absolutePath ?: ext.rootDir}/"
                 loadDataWithBaseURL(baseDirUrl, injectedHtml, "text/html", "UTF-8", null)

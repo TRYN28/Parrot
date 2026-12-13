@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -237,6 +238,26 @@ fun ParrotBrowserScreen(
                         modifier = Modifier
                             .size(16.dp)
                             .clickable { addressValue = TextFieldValue("") }
+                    )
+                }
+            }
+
+            if (state.showDefaultExtIcon) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (state.activePopupExt != null) colors.primarySoft else colors.surfaceMuted
+                        )
+                        .clickable { viewModel.openDefaultExtensionPopup() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = VectorIcons.PuzzleExtension,
+                        contentDescription = null,
+                        tint = if (state.activePopupExt != null) colors.primary else colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1006,11 +1027,6 @@ private fun ChromeOverflowMenu(
             icon = VectorIcons.UserAccount,
             label = "Gestor de contraseñas",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
-        )
-        ChromeMenuItem(
-            icon = VectorIcons.BookmarkStar,
-            label = "Microsoft Rewards (Auto)",
-            onClick = { onDismiss(); viewModel.startRewardsAutoSearch() }
         )
         Box(
             modifier = Modifier
@@ -2329,6 +2345,12 @@ private fun SettingsOverlay(
                                         }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                ToggleRow(
+                                    title = "Mostrar icono de AdDock en la barra",
+                                    checked = state.showDefaultExtIcon,
+                                    onCheckedChange = viewModel::setShowDefaultExtIcon
+                                )
                             }
                         }
                     }
@@ -2506,8 +2528,9 @@ private fun SettingsHubRow(
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_parrot),
                     contentDescription = null,
+                    colorFilter = ColorFilter.tint(colors.primary),
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(22.dp)
                         .clip(RoundedCornerShape(6.dp))
                 )
             } else {

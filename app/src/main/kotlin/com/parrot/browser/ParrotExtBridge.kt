@@ -99,6 +99,18 @@ class ParrotExtBridge(
     }
 
     @JavascriptInterface
+    fun queryYouTubeTabUrl(): String {
+        val state = viewModel.uiState.value
+        fun isYt(u: String): Boolean {
+            val lower = u.lowercase()
+            return (lower.contains("youtube.com/") && (lower.contains("v=") || lower.contains("/shorts/") || lower.contains("/live/") || lower.contains("/embed/"))) ||
+                lower.contains("youtu.be/")
+        }
+        if (isYt(state.activeTab.url)) return state.activeTab.url
+        return state.tabs.firstOrNull { isYt(it.url) }?.url ?: ""
+    }
+
+    @JavascriptInterface
     fun sendTabMessage(msgJson: String) {
         val tabId = viewModel.uiState.value.activeTabId
         val wv = viewModel.webViews[tabId] ?: return
@@ -178,6 +190,8 @@ class ParrotExtBridge(
         return when {
             host == "youtu.be" -> uri.pathSegments.firstOrNull()
             uri.path?.startsWith("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+            uri.path?.startsWith("/live/") == true -> uri.pathSegments.getOrNull(1)
+            uri.path?.startsWith("/embed/") == true -> uri.pathSegments.getOrNull(1)
             else -> uri.getQueryParameter("v")
         }?.takeIf { it.isNotBlank() }
     }
