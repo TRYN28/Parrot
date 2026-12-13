@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -16,6 +18,9 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.widget.RemoteViews
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class ParrotMediaService : Service() {
 
@@ -25,6 +30,9 @@ class ParrotMediaService : Service() {
     private var currentPlaying: Boolean = true
     private var currentMuted: Boolean = false
     private var currentRepeat: Boolean = false
+    private var currentArtworkUrl: String = ""
+    private var currentArtworkBitmap: Bitmap? = null
+    private val imageExecutor = Executors.newSingleThreadExecutor()
 
     companion object {
         const val CHANNEL_ID = "parrot_media_channel"
@@ -35,12 +43,13 @@ class ParrotMediaService : Service() {
         const val EXTRA_PLAYING = "extra_playing"
         const val EXTRA_MUTED = "extra_muted"
         const val EXTRA_REPEAT = "extra_repeat"
+        const val EXTRA_ARTWORK_URL = "extra_artwork_url"
 
         @Volatile
         var instance: ParrotMediaService? = null
 
-        fun start(context: Context, title: String) {
-            update(context, title, isPlaying = true, isMuted = false, isRepeat = false)
+        fun start(context: Context, title: String, artworkUrl: String = "") {
+            update(context, title, isPlaying = true, isMuted = false, isRepeat = false, artworkUrl = artworkUrl)
         }
 
         fun update(
@@ -48,11 +57,12 @@ class ParrotMediaService : Service() {
             title: String,
             isPlaying: Boolean,
             isMuted: Boolean,
-            isRepeat: Boolean
+            isRepeat: Boolean,
+            artworkUrl: String = ""
         ) {
             val running = instance
             if (running != null) {
-                running.applyState(title, isPlaying, isMuted, isRepeat)
+                running.applyState(title, isPlaying, isMuted, isRepeat, artworkUrl)
                 return
             }
             val intent = Intent(context, ParrotMediaService::class.java).apply {
@@ -61,6 +71,7 @@ class ParrotMediaService : Service() {
                 putExtra(EXTRA_PLAYING, isPlaying)
                 putExtra(EXTRA_MUTED, isMuted)
                 putExtra(EXTRA_REPEAT, isRepeat)
+                putExtra(EXTRA_ARTWORK_URL, artworkUrl)
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -105,6 +116,7 @@ class ParrotMediaService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        imageExecutor.shutdownNow()
         if (instance === this) instance = null
         mediaSession?.release()
         mediaSession = null
@@ -125,11 +137,15 @@ class ParrotMediaService : Service() {
                 val isPlaying = intent?.getBooleanExtra(EXTRA_PLAYING, true) ?: true
                 val isMuted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
                 val isRepeat = intent?.getBooleanExtra(EXTRA_REPEAT, false) ?: false
+                val artworkUrl = intent?.getStringExtra(EXTRA_ARTWORK_URL).orEmpty()
                 ensureChannel()
                 fullTitle = title
                 currentPlaying = isPlaying
                 currentMuted = isMuted
                 currentRepeat = isRepeat
+                if (artworkUrl != currentArtworkUrl) {
+                    loadArtworkIfNeeded(artworkUrl)
+                }
                 updateMediaSessionState(title, isPlaying)
                 startForeground(NOTIF_ID, buildMediaNotification(title, isPlaying, isMuted, isRepeat))
             }
@@ -141,18 +157,47 @@ class ParrotMediaService : Service() {
         title: String,
         isPlaying: Boolean,
         isMuted: Boolean,
-        isRepeat: Boolean
+        isRepeat: Boolean,
+        artworkUrl: String
     ) {
         mainHandler.post {
             val clean = title.takeIf { it.isNotBlank() } ?: fullTitle
-            if (clean == fullTitle && isPlaying == currentPlaying && isMuted == currentMuted && isRepeat == currentRepeat) {
+            val artChanged = artworkUrl != currentArtworkUrl
+            if (clean == fullTitle && isPlaying == currentPlaying && isMuted == currentMuted && isRepeat == currentRepeat && !artChanged) {
                 return@post
             }
             fullTitle = clean
             currentPlaying = isPlaying
             currentMuted = isMuted
             currentRepeat = isRepeat
+            if (artChanged) {
+                loadArtworkIfNeeded(artworkUrl)
+            }
             pushNotificationUpdate(fullTitle)
+        }
+    }
+
+    private fun loadArtworkIfNeeded(url: String) {
+        currentArtworkUrl = url
+        if (url.isBlank()) {
+            currentArtworkBitmap = null
+            return
+        }
+        imageExecutor.execute {
+            val bmp = runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                }
+                conn.inputStream.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull() ?: return@execute
+            mainHandler.post {
+                if (currentArtworkUrl == url) {
+                    currentArtworkBitmap = bmp
+                    pushNotificationUpdate(fullTitle)
+                }
+            }
         }
     }
 
@@ -165,12 +210,14 @@ class ParrotMediaService : Service() {
 
     private fun updateMediaSessionState(title: String, isPlaying: Boolean) {
         val session = mediaSession ?: return
-        session.setMetadata(
-            MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Parrot")
-                .build()
-        )
+        val metaBuilder = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "Parrot")
+        currentArtworkBitmap?.let { bmp ->
+            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, bmp)
+            metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
+        }
+        session.setMetadata(metaBuilder.build())
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(
@@ -286,7 +333,7 @@ class ParrotMediaService : Service() {
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
-        return Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_parrot)
             .setContentTitle(title)
             .setContentText(statusLine)
@@ -301,6 +348,7 @@ class ParrotMediaService : Service() {
             .addAction(muteAction)
             .setOnlyAlertOnce(true)
             .setOngoing(isPlaying)
-            .build()
+        currentArtworkBitmap?.let { builder.setLargeIcon(it) }
+        return builder.build()
     }
 }

@@ -639,7 +639,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val wv = webViews[_uiState.value.activeTabId] ?: return
         requestMediaAudioFocus()
         if (_uiState.value.backgroundPlaybackEnabled) {
-            ParrotMediaService.start(getApplication(), _uiState.value.activeTab.title)
+            ParrotMediaService.start(
+                getApplication(),
+                _uiState.value.activeTab.title,
+                extractYoutubeArtworkUrl(_uiState.value.activeTab.url)
+            )
         }
         val js = """
             (function(){
@@ -926,24 +930,57 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 title = s.activeTab.title,
                 isPlaying = s.isPipPlaying,
                 isMuted = s.isMediaMuted,
-                isRepeat = s.isRepeatEnabled
+                isRepeat = s.isRepeatEnabled,
+                artworkUrl = extractYoutubeArtworkUrl(s.activeTab.url)
             )
         } else {
             ParrotMediaService.stop(getApplication())
         }
     }
 
+    private fun extractYoutubeArtworkUrl(url: String): String {
+        if (url.isBlank()) return ""
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return ""
+        val host = uri.host?.lowercase().orEmpty()
+        val videoId = when {
+            host.contains("youtu.be") -> uri.lastPathSegment
+            host.contains("youtube.com") -> {
+                uri.getQueryParameter("v")
+                    ?: uri.pathSegments.let { segs ->
+                        val idx = segs.indexOfFirst { it == "shorts" || it == "embed" || it == "live" }
+                        if (idx >= 0 && idx + 1 < segs.size) segs[idx + 1] else null
+                    }
+            }
+            else -> null
+        }?.takeIf { it.isNotBlank() } ?: return ""
+        return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+    }
+
     fun restoreVideoFromPip() {
         val wv = webViews[_uiState.value.activeTabId] ?: return
         val js = """
             (function(){
+              window.__parrotKeepPlaying = false;
+              window.__parrotAllowPause = true;
               var s = window.__parrotPipSaved;
-              if (!s || !s.el) return;
-              s.el.setAttribute('style', s.style);
-              (s.ancestors || []).forEach(function(item){
-                try { item.el.setAttribute('style', item.style); } catch(e){}
-              });
+              if (s && s.el) {
+                if (s.style) {
+                  s.el.setAttribute('style', s.style);
+                } else {
+                  s.el.removeAttribute('style');
+                }
+                (s.ancestors || []).forEach(function(item){
+                  try {
+                    if (item.style) {
+                      item.el.setAttribute('style', item.style);
+                    } else {
+                      item.el.removeAttribute('style');
+                    }
+                  } catch(e){}
+                });
+              }
               window.__parrotPipSaved = null;
+              try { window.dispatchEvent(new Event('resize')); } catch(e){}
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)
