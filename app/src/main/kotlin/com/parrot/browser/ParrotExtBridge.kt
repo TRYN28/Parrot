@@ -183,34 +183,50 @@ class ParrotExtBridge(
     }
 
     private fun queryInnertubePlayer(videoId: String): JSONObject? {
-        val endpoint = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        val payload = JSONObject().apply {
-            put("videoId", videoId)
-            put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject()
-                        .put("clientName", "ANDROID")
-                        .put("clientVersion", "19.09.37")
-                        .put("androidSdkVersion", 34)
-                        .put("hl", "es")
-                        .put("gl", "US")
-                )
-            )
+        val clients = listOf(
+            Triple("ANDROID", "19.09.37", "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"),
+            Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)"),
+            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip")
+        )
+        for ((clientName, clientVersion, ua) in clients) {
+            val result = runCatching {
+                val endpoint = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                val payload = JSONObject().apply {
+                    put("videoId", videoId)
+                    put(
+                        "context",
+                        JSONObject().put(
+                            "client",
+                            JSONObject()
+                                .put("clientName", clientName)
+                                .put("clientVersion", clientVersion)
+                                .put("hl", "es")
+                                .put("gl", "US")
+                        )
+                    )
+                }
+                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 12000
+                    readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", ua)
+                }
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val streaming = json.optJSONObject("streamingData")
+                val hasDirectUrl = (streaming?.optJSONArray("formats")?.let { arr ->
+                    (0 until arr.length()).any { arr.getJSONObject(it).has("url") }
+                } == true) || (streaming?.optJSONArray("adaptiveFormats")?.let { arr ->
+                    (0 until arr.length()).any { arr.getJSONObject(it).has("url") }
+                } == true)
+                if (hasDirectUrl) json else null
+            }.getOrNull()
+            if (result != null) return result
         }
-        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 12000
-            readTimeout = 15000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip")
-        }
-        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        if (conn.responseCode !in 200..299) return null
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        return JSONObject(text)
+        return null
     }
 
     private fun fetchYouTubeFormats(url: String): String {
@@ -257,10 +273,12 @@ class ParrotExtBridge(
             }
 
             val audioOptions = JSONArray().apply {
-                put(JSONObject().put("id", "audio_min").put("label", "Audio Mínimo (M4A/Opus)"))
+                put(JSONObject().put("id", "audio_min").put("label", "Audio Mínimo (64 kbps MP3/M4A)"))
                 put(JSONObject().put("id", "audio_128").put("label", "Audio Estándar (128 kbps M4A)"))
-                put(JSONObject().put("id", "audio_320").put("label", "Audio Alta Calidad (Máximo Bitrate)"))
-                put(JSONObject().put("id", "audio_opus").put("label", "Audio Nativo Máximo (Opus/WebM)"))
+                put(JSONObject().put("id", "audio_320").put("label", "Audio Alta Calidad (320 kbps MP3/M4A)"))
+                put(JSONObject().put("id", "audio_opus").put("label", "Audio Nativo Máximo (Opus)"))
+                put(JSONObject().put("id", "audio_flac").put("label", "Audio Sin Pérdida (FLAC - Máxima calidad)"))
+                put(JSONObject().put("id", "audio_wav").put("label", "Audio Sin Compresión (WAV - Máxima calidad)"))
             }
 
             JSONObject()
@@ -311,7 +329,8 @@ class ParrotExtBridge(
                 if (audioStreams.isEmpty()) error("No se encontró flujo de audio directo")
                 chosen = when (optionId) {
                     "audio_min" -> audioStreams.first()
-                    "audio_opus" -> audioStreams.lastOrNull { it.optString("mimeType").contains("webm") } ?: audioStreams.last()
+                    "audio_opus", "audio_flac", "audio_wav" ->
+                        audioStreams.lastOrNull { it.optString("mimeType").contains("webm") } ?: audioStreams.last()
                     "audio_320" -> audioStreams.last()
                     else -> audioStreams.lastOrNull { it.optString("mimeType").contains("mp4") } ?: audioStreams.last()
                 }

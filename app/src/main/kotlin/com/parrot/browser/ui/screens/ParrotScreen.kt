@@ -62,10 +62,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +97,7 @@ import com.parrot.browser.BrowserUiState
 import com.parrot.browser.BrowserViewModel
 import com.parrot.browser.ExtensionPopupWebView
 import com.parrot.browser.ParrotWebViewHost
+import com.parrot.browser.R
 import com.parrot.browser.SavedCredential
 import com.parrot.browser.SearchEngine
 import com.parrot.browser.ThemeMode
@@ -146,8 +149,9 @@ fun ParrotBrowserScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
+            .background(Color(0xFF171819))
             .let { if (state.isInPipMode) it else it.statusBarsPadding().navigationBarsPadding() }
+            .background(colors.bg)
     ) {
         if (!state.isInPipMode) {
         // Chrome-style Top Toolbar (Home + Pill Omnibox + Tab Counter + 3-Dots Menu)
@@ -571,15 +575,23 @@ fun ParrotBrowserScreen(
             }
         }
 
-        // Main Content Area (WebView + Pull-to-Refresh + Overlay)
+        // Main Content Area (WebView + 2-Swipe Pull-to-Refresh + Overlay)
         val pullRefreshState = rememberPullToRefreshState()
         val scope = rememberCoroutineScope()
         var isPullRefreshing by remember { mutableStateOf(false) }
+        var pullArmedAtMs by remember { mutableLongStateOf(0L) }
 
         LaunchedEffect(activeTab.isLoading) {
             if (!activeTab.isLoading && isPullRefreshing) {
                 isPullRefreshing = false
+                pullArmedAtMs = 0L
                 pullRefreshState.animateToHidden()
+            }
+        }
+
+        LaunchedEffect(activeTab.isAtTop) {
+            if (!activeTab.isAtTop) {
+                pullArmedAtMs = 0L
             }
         }
 
@@ -592,6 +604,7 @@ fun ParrotBrowserScreen(
                         var startY = 0f
                         var tracking = false
                         var triggeredPull = false
+                        var firstArmPull = false
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull() ?: continue
@@ -599,12 +612,18 @@ fun ParrotBrowserScreen(
                                 startY = change.position.y
                                 tracking = true
                                 triggeredPull = false
+                                firstArmPull = false
                             } else if (change.pressed && tracking) {
                                 val dy = change.position.y - startY
+                                val isArmed = System.currentTimeMillis() - pullArmedAtMs <= 3000L
                                 if (activeTab.isAtTop && dy > 24f && !isPullRefreshing) {
-                                    triggeredPull = true
-                                    val fraction = ((dy - 24f) / 260f).coerceIn(0f, 1.35f)
-                                    scope.launch { pullRefreshState.snapTo(fraction) }
+                                    if (isArmed) {
+                                        triggeredPull = true
+                                        val fraction = ((dy - 24f) / 260f).coerceIn(0f, 1.35f)
+                                        scope.launch { pullRefreshState.snapTo(fraction) }
+                                    } else if (dy > 90f) {
+                                        firstArmPull = true
+                                    }
                                 } else if (triggeredPull && dy <= 0f) {
                                     triggeredPull = false
                                     scope.launch { pullRefreshState.animateToHidden() }
@@ -614,12 +633,16 @@ fun ParrotBrowserScreen(
                                 if (triggeredPull) {
                                     if (pullRefreshState.distanceFraction >= 1f) {
                                         isPullRefreshing = true
+                                        pullArmedAtMs = 0L
                                         scope.launch { pullRefreshState.animateToThreshold() }
                                         viewModel.reload()
                                     } else {
                                         scope.launch { pullRefreshState.animateToHidden() }
                                     }
                                     triggeredPull = false
+                                } else if (firstArmPull) {
+                                    pullArmedAtMs = System.currentTimeMillis()
+                                    firstArmPull = false
                                 }
                             }
                         }
@@ -1203,12 +1226,22 @@ private fun TabsOverlay(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (tab.isIncognito) VectorIcons.LockShield else VectorIcons.ParrotMark,
-                                contentDescription = null,
-                                tint = if (isCurrent) colors.primary else colors.textSecondary,
-                                modifier = Modifier.size(12.dp)
-                            )
+                            if (tab.isIncognito) {
+                                Icon(
+                                    imageVector = VectorIcons.LockShield,
+                                    contentDescription = null,
+                                    tint = if (isCurrent) colors.primary else colors.textSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_parrot),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                            }
                         }
                         Text(
                             text = if (tab.isIncognito) "Incógnito" else tab.title.ifBlank { domain },
@@ -1274,12 +1307,22 @@ private fun TabsOverlay(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (tab.isIncognito) VectorIcons.LockShield else VectorIcons.ParrotMark,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(26.dp)
-                                )
+                                if (tab.isIncognito) {
+                                    Icon(
+                                        imageVector = VectorIcons.LockShield,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_launcher_parrot),
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
                                 Text(
                                     text = domain,
                                     color = colors.textSecondary,
@@ -2063,6 +2106,7 @@ private fun SettingsOverlay(
                                 } else {
                                     "Establecer Parrot como navegador predeterminado"
                                 },
+                                useAppLogo = true,
                                 onClick = onRequestDefaultBrowser
                             )
                         }
@@ -2438,6 +2482,7 @@ private fun SettingsHubRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    useAppLogo: Boolean = false,
     onClick: () -> Unit
 ) {
     val colors = LocalParrotColors.current
@@ -2457,12 +2502,22 @@ private fun SettingsHubRow(
                 .background(colors.surfaceMuted),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(20.dp)
-            )
+            if (useAppLogo) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_parrot),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {

@@ -1,19 +1,25 @@
 package com.parrot.browser
 
+import android.app.Activity
 import android.app.Application
 import android.app.role.RoleManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.view.PixelCopy
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -326,7 +332,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun installBundledAdDockIfNeeded(app: Application) {
         val targetDir = File(extensionsDir, "addocks_ext")
         val metaFile = File(targetDir, "parrot_meta.json")
-        val mobileMarker = File(targetDir, ".mobile_v2")
+        val mobileMarker = File(targetDir, ".mobile_v3")
         if (metaFile.exists() && mobileMarker.exists()) return
 
         runCatching {
@@ -1264,13 +1270,56 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun captureTabPreview(tabId: String = _uiState.value.activeTabId) {
         val wv = webViews[tabId] ?: return
         if (wv.width <= 0 || wv.height <= 0) return
+        val targetWidth = 360
+        val scale = targetWidth.toFloat() / wv.width.toFloat()
+        val targetHeight = (wv.height * scale).toInt().coerceIn(200, 640)
+
+        val window = generateSequence(wv.context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+            ?.window
+
+        if (window != null && wv.isAttachedToWindow) {
+            try {
+                val loc = IntArray(2)
+                wv.getLocationInWindow(loc)
+                val rect = Rect(loc[0], loc[1], loc[0] + wv.width, loc[1] + wv.height)
+                val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                PixelCopy.request(
+                    window,
+                    rect,
+                    bmp,
+                    { result ->
+                        if (result == PixelCopy.SUCCESS) {
+                            val img = bmp.asImageBitmap()
+                            _uiState.update { state ->
+                                state.copy(tabPreviews = state.tabPreviews + (tabId to img))
+                            }
+                        } else {
+                            captureTabPreviewCanvasFallback(tabId, wv, targetWidth, targetHeight, scale)
+                        }
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        captureTabPreviewCanvasFallback(tabId, wv, targetWidth, targetHeight, scale)
+    }
+
+    private fun captureTabPreviewCanvasFallback(
+        tabId: String,
+        wv: WebView,
+        targetWidth: Int,
+        targetHeight: Int,
+        scale: Float
+    ) {
         try {
-            val targetWidth = 360
-            val scale = targetWidth.toFloat() / wv.width.toFloat()
-            val targetHeight = (wv.height * scale).toInt().coerceIn(200, 640)
             val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.RGB_565)
             val canvas = Canvas(bmp)
             canvas.scale(scale, scale)
+            canvas.translate(-wv.scrollX.toFloat(), -wv.scrollY.toFloat())
             wv.draw(canvas)
             val img = bmp.asImageBitmap()
             _uiState.update { state ->
@@ -1389,7 +1438,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 tabs = state.tabs.map { if (it.id == tabId) it.copy(url = resolved) else it }
             )
         }
-        webViews[tabId]?.loadUrl(resolved)
+        webViews[tabId]?.let { wv ->
+            val tab = _uiState.value.tabs.firstOrNull { it.id == tabId }
+            wv.settings.userAgentString = desktopUserAgentFor(
+                url = resolved,
+                defaultUa = _uiState.value.uaProfile.ua,
+                isDesktop = tab?.isDesktop == true
+            )
+            wv.loadUrl(resolved)
+        }
     }
 
     fun newTab(url: String? = null, isIncognito: Boolean = false) {

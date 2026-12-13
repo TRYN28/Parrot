@@ -18,29 +18,28 @@
     const mount = document.getElementById('devDownloaderMount');
     if (!mount) return;
 
-    const url = await getActiveTabUrl();
+    let url = await getActiveTabUrl();
     let isYouTubeVideo = false;
     try {
       const u = new URL(url);
       isYouTubeVideo =
-        (u.hostname.includes('youtube.com') && (u.searchParams.has('v') || u.pathname.startsWith('/shorts/'))) ||
+        (u.hostname.includes('youtube.com') && (u.searchParams.has('v') || u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/watch'))) ||
         u.hostname === 'youtu.be';
     } catch (_) {}
-
-    if (!isYouTubeVideo) return;
 
     const card = document.createElement('div');
     card.className = 'dev-dl-card';
     card.innerHTML = `
       <div class="section-header">
-        <span class="section-title">Descargar Video / Audio (Dev)</span>
-        <span class="section-meta" id="devDlBridgeState">Cargando...</span>
+        <span class="section-title">Descargar Música / Video</span>
+        <span class="section-meta" id="devDlBridgeState">${isYouTubeVideo ? 'Cargando...' : 'Listo'}</span>
       </div>
+      ${isYouTubeVideo ? '' : '<input class="dev-dl-select" id="devDlUrlInput" type="url" placeholder="Pega enlace de YouTube o YouTube Music..." style="margin-bottom:8px;width:100%;" />'}
       <div class="dev-dl-row">
-        <select class="dev-dl-select" id="devDlSelect" disabled>
-          <option value="">Analizando calidades...</option>
+        <select class="dev-dl-select" id="devDlSelect" ${isYouTubeVideo ? 'disabled' : ''}>
+          <option value="">${isYouTubeVideo ? 'Analizando calidades...' : 'Pega un enlace y toca Analizar'}</option>
         </select>
-        <button class="flat-btn" id="devDlBtn" type="button" disabled>Descargar</button>
+        <button class="flat-btn" id="devDlBtn" type="button" ${isYouTubeVideo ? 'disabled' : ''}>${isYouTubeVideo ? 'Descargar' : 'Analizar'}</button>
       </div>
       <select class="dev-dl-select" id="devDlUpscale" disabled>
         <option value="none">Escalado local: Sin escalado (Original)</option>
@@ -57,6 +56,7 @@
     const upscaleEl = document.getElementById('devDlUpscale');
     const btnEl = document.getElementById('devDlBtn');
     const statusEl = document.getElementById('devDlStatus');
+    const urlInputEl = document.getElementById('devDlUrlInput');
 
     function syncUpscaleVisibility() {
       const val = selectEl.value || '';
@@ -65,44 +65,65 @@
       upscaleEl.style.display = isVideo ? 'block' : 'none';
     }
 
-    try {
-      const data = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: 'formats', url });
-      if (!data || !data.ok) throw new Error((data && data.error) || 'Error');
+    async function loadFormats(targetUrl) {
+      stateEl.textContent = 'Analizando...';
+      selectEl.disabled = true;
+      btnEl.disabled = true;
+      try {
+        const data = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: 'formats', url: targetUrl });
+        if (!data || !data.ok) throw new Error((data && data.error) || 'Error');
 
-      stateEl.textContent = 'Listo';
-      selectEl.innerHTML = '';
+        url = targetUrl;
+        stateEl.textContent = 'Listo';
+        selectEl.innerHTML = '';
 
-      const vGroup = document.createElement('optgroup');
-      vGroup.label = 'Video (MP4)';
-      (data.videoOptions || []).forEach((opt) => {
-        const o = document.createElement('option');
-        o.value = opt.id;
-        o.textContent = opt.label;
-        vGroup.appendChild(o);
-      });
+        const aGroup = document.createElement('optgroup');
+        aGroup.label = 'Música / Audio';
+        (data.audioOptions || []).forEach((opt) => {
+          const o = document.createElement('option');
+          o.value = opt.id;
+          o.textContent = opt.label;
+          aGroup.appendChild(o);
+        });
 
-      const aGroup = document.createElement('optgroup');
-      aGroup.label = 'Audio';
-      (data.audioOptions || []).forEach((opt) => {
-        const o = document.createElement('option');
-        o.value = opt.id;
-        o.textContent = opt.label;
-        aGroup.appendChild(o);
-      });
+        const vGroup = document.createElement('optgroup');
+        vGroup.label = 'Video (MP4)';
+        (data.videoOptions || []).forEach((opt) => {
+          const o = document.createElement('option');
+          o.value = opt.id;
+          o.textContent = opt.label;
+          vGroup.appendChild(o);
+        });
 
-      selectEl.appendChild(vGroup);
-      selectEl.appendChild(aGroup);
-      selectEl.disabled = false;
-      btnEl.disabled = false;
-      syncUpscaleVisibility();
-      selectEl.addEventListener('change', syncUpscaleVisibility);
-    } catch (err) {
-      stateEl.textContent = 'No disponible';
-      selectEl.innerHTML = '<option value="">Recarga la extensión en Modo Desarrollador</option>';
-      statusEl.textContent = err && err.message ? err.message : 'Error conectando host nativo';
+        selectEl.appendChild(aGroup);
+        selectEl.appendChild(vGroup);
+        selectEl.disabled = false;
+        btnEl.textContent = 'Descargar';
+        btnEl.disabled = false;
+        syncUpscaleVisibility();
+        selectEl.addEventListener('change', syncUpscaleVisibility);
+      } catch (err) {
+        stateEl.textContent = 'No disponible';
+        selectEl.innerHTML = '<option value="">No se pudieron leer las calidades</option>';
+        statusEl.textContent = err && err.message ? err.message : 'Error conectando host nativo';
+        btnEl.disabled = false;
+      }
+    }
+
+    if (isYouTubeVideo) {
+      await loadFormats(url);
     }
 
     btnEl.addEventListener('click', async () => {
+      if (btnEl.textContent === 'Analizar' && urlInputEl) {
+        const typed = (urlInputEl.value || '').trim();
+        if (!typed) {
+          statusEl.textContent = 'Pega una URL de YouTube o YouTube Music.';
+          return;
+        }
+        await loadFormats(typed);
+        return;
+      }
       const optionId = selectEl.value;
       if (!optionId) return;
       const upscaleMode = optionId.startsWith('video_') ? upscaleEl.value : 'none';

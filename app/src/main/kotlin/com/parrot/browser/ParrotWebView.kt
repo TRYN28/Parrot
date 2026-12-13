@@ -131,11 +131,11 @@ fun createConfiguredWebView(
             javaScriptCanOpenWindowsAutomatically = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = if (tab.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-            userAgentString = if (tab.isDesktop) {
-                UserAgentProfile.EDGE_DESKTOP.ua
-            } else {
-                state.uaProfile.ua
-            }
+            userAgentString = desktopUserAgentFor(
+                url = tab.url,
+                defaultUa = state.uaProfile.ua,
+                isDesktop = tab.isDesktop
+            )
         }
 
         setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
@@ -175,6 +175,13 @@ fun createConfiguredWebView(
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
                 if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:")) {
+                    if (view != null && isExtensionStoreUrl(u)) {
+                        view.settings.userAgentString = desktopUserAgentFor(
+                            url = u,
+                            defaultUa = viewModel.uiState.value.uaProfile.ua,
+                            isDesktop = tab.isDesktop
+                        )
+                    }
                     return false
                 }
                 return true
@@ -182,6 +189,16 @@ fun createConfiguredWebView(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val u = url ?: return
+                if (view != null && isExtensionStoreUrl(u)) {
+                    view.settings.userAgentString = desktopUserAgentFor(
+                        url = u,
+                        defaultUa = viewModel.uiState.value.uaProfile.ua,
+                        isDesktop = tab.isDesktop
+                    )
+                    injectDesktopNavigatorShim(view)
+                } else if (view != null && tab.isDesktop) {
+                    injectDesktopNavigatorShim(view)
+                }
                 viewModel.updateTabProgress(
                     tabId = tab.id,
                     url = u,
@@ -197,6 +214,9 @@ fun createConfiguredWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val u = url ?: return
+                if (view != null && (isExtensionStoreUrl(u) || tab.isDesktop)) {
+                    injectDesktopNavigatorShim(view)
+                }
                 val pageTitle = view?.title ?: u
                 viewModel.updateTabProgress(
                     tabId = tab.id,
@@ -284,6 +304,68 @@ fun createConfiguredWebView(
             }
         }
     }
+}
+
+fun isExtensionStoreUrl(url: String): Boolean {
+    val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+    return host == "chromewebstore.google.com" ||
+        (host == "chrome.google.com" && url.lowercase().contains("/webstore")) ||
+        host == "microsoftedge.microsoft.com"
+}
+
+fun desktopUserAgentFor(url: String, defaultUa: String, isDesktop: Boolean): String {
+    val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+    return when {
+        host == "microsoftedge.microsoft.com" -> UserAgentProfile.EDGE_DESKTOP.ua
+        host == "chromewebstore.google.com" || host == "chrome.google.com" -> UserAgentProfile.CHROME_DESKTOP.ua
+        isDesktop -> UserAgentProfile.EDGE_DESKTOP.ua
+        else -> defaultUa
+    }
+}
+
+private fun injectDesktopNavigatorShim(webView: WebView?) {
+    if (webView == null) return
+    val js = """
+        (function(){
+          if(window.__parrotDesktopShim) return;
+          window.__parrotDesktopShim = true;
+          try {
+            Object.defineProperty(navigator, 'platform', { get: function(){ return 'Win32'; }, configurable: true });
+            Object.defineProperty(navigator, 'maxTouchPoints', { get: function(){ return 0; }, configurable: true });
+            Object.defineProperty(navigator, 'userAgentData', {
+              get: function(){
+                return {
+                  brands: [
+                    { brand: 'Google Chrome', version: '131' },
+                    { brand: 'Chromium', version: '131' },
+                    { brand: 'Not_A Brand', version: '24' }
+                  ],
+                  mobile: false,
+                  platform: 'Windows',
+                  getHighEntropyValues: function(){
+                    return Promise.resolve({
+                      architecture: 'x86',
+                      bitness: '64',
+                      model: '',
+                      platform: 'Windows',
+                      platformVersion: '15.0.0',
+                      uaFullVersion: '131.0.0.0',
+                      fullVersionList: [
+                        { brand: 'Google Chrome', version: '131.0.0.0' },
+                        { brand: 'Chromium', version: '131.0.0.0' }
+                      ]
+                    });
+                  }
+                };
+              },
+              configurable: true
+            });
+            if (!window.chrome) window.chrome = {};
+            if (!window.chrome.runtime) window.chrome.runtime = {};
+          } catch(e){}
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
 }
 
 private fun injectBackgroundMediaSpoof(webView: WebView?) {
