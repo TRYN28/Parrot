@@ -201,13 +201,35 @@ class ParrotExtBridge(
         }?.takeIf { it.isNotBlank() }
     }
 
+    private data class InnertubeClient(
+        val name: String,
+        val version: String,
+        val idHeader: String,
+        val ua: String
+    )
+
     private fun queryInnertubePlayer(videoId: String): JSONObject? {
         val clients = listOf(
-            Triple("ANDROID", "19.09.37", "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"),
-            Triple("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)"),
-            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip")
+            InnertubeClient(
+                "ANDROID_VR",
+                "1.60.19",
+                "28",
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            ),
+            InnertubeClient(
+                "ANDROID",
+                "19.09.37",
+                "3",
+                "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
+            ),
+            InnertubeClient(
+                "IOS",
+                "19.45.4",
+                "5",
+                "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)"
+            )
         )
-        for ((clientName, clientVersion, ua) in clients) {
+        for (c in clients) {
             val result = runCatching {
                 val endpoint = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 val payload = JSONObject().apply {
@@ -217,8 +239,8 @@ class ParrotExtBridge(
                         JSONObject().put(
                             "client",
                             JSONObject()
-                                .put("clientName", clientName)
-                                .put("clientVersion", clientVersion)
+                                .put("clientName", c.name)
+                                .put("clientVersion", c.version)
                                 .put("hl", "es")
                                 .put("gl", "US")
                         )
@@ -230,7 +252,10 @@ class ParrotExtBridge(
                     readTimeout = 15000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", ua)
+                    setRequestProperty("User-Agent", c.ua)
+                    setRequestProperty("X-YouTube-Client-Name", c.idHeader)
+                    setRequestProperty("X-YouTube-Client-Version", c.version)
+                    setRequestProperty("Origin", "https://www.youtube.com")
                 }
                 conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode !in 200..299) return@runCatching null
@@ -377,6 +402,10 @@ class ParrotExtBridge(
                 setTitle(rawTitle)
                 setDescription("AdDock ($optionId)")
                 setMimeType(mime)
+                addRequestHeader(
+                    "User-Agent",
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                )
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "AdDock/$fileName")
             }
