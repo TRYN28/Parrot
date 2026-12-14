@@ -97,7 +97,8 @@ data class DownloadEntry(
     val id: String,
     val fileName: String,
     val url: String,
-    val timestamp: Long
+    val timestamp: Long,
+    val removed: Boolean = false
 )
 
 data class ReaderArticle(

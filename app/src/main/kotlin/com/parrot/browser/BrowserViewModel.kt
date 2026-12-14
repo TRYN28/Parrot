@@ -1236,6 +1236,47 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(downloads = emptyList()) }
     }
 
+    fun removeDownload(id: String) {
+        _uiState.update { st ->
+            val target = st.downloads.find { it.id == id }
+            val next = if (target?.removed == true) {
+                st.downloads.filterNot { it.id == id }
+            } else {
+                st.downloads.map { if (it.id == id) it.copy(removed = true) else it }
+            }
+            st.copy(downloads = next)
+        }
+    }
+
+    fun openDownloadsTab() {
+        val existing = _uiState.value.tabs.firstOrNull { it.url == "parrot://downloads" }
+        if (existing != null) {
+            _uiState.update { it.copy(activeTabId = existing.id, activeOverlay = BrowserOverlay.NONE) }
+            return
+        }
+        val id = "tab-${System.currentTimeMillis()}"
+        val tab = BrowserTab(id = id, title = "Descargas", url = "parrot://downloads")
+        _uiState.update {
+            it.copy(
+                tabs = it.tabs + tab,
+                activeTabId = id,
+                activeOverlay = BrowserOverlay.NONE
+            )
+        }
+    }
+
+    fun openDownloadsFolder() {
+        runCatching {
+            val ctx = getApplication<Application>()
+            val intent = android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+        }.onFailure {
+            _uiState.update { it.copy(statusMessage = "Carpeta: Descargas/AdDock") }
+        }
+    }
+
     fun openReaderMode() {
         val tab = _uiState.value.activeTab
         val wv = webViews[tab.id] ?: return

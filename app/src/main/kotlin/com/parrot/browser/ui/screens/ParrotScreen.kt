@@ -718,6 +718,18 @@ fun ParrotBrowserScreen(
         ) {
             if (activeTab.url == "parrot://newtab") {
                 ParrotAndroidHomeScreen(state = state, viewModel = viewModel)
+            } else if (activeTab.url == "parrot://downloads") {
+                DownloadsOverlay(
+                    state = state,
+                    isStandaloneTab = true,
+                    onBack = { viewModel.closeTab(activeTab.id) },
+                    onOpenUrl = viewModel::navigateActiveTab,
+                    onClearDownloads = viewModel::clearDownloads,
+                    onRemoveDownload = viewModel::removeDownload,
+                    onOpenFolder = viewModel::openDownloadsFolder,
+                    onOpenDownloadsTab = viewModel::openDownloadsTab,
+                    onOpenSettings = { viewModel.setOverlay(BrowserOverlay.SETTINGS) }
+                )
             } else {
                 key(activeTab.id) {
                     ParrotWebViewHost(
@@ -791,9 +803,14 @@ fun ParrotBrowserScreen(
                 )
                 BrowserOverlay.DOWNLOADS -> DownloadsOverlay(
                     state = state,
+                    isStandaloneTab = false,
                     onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
                     onOpenUrl = viewModel::navigateActiveTab,
-                    onClearDownloads = viewModel::clearDownloads
+                    onClearDownloads = viewModel::clearDownloads,
+                    onRemoveDownload = viewModel::removeDownload,
+                    onOpenFolder = viewModel::openDownloadsFolder,
+                    onOpenDownloadsTab = viewModel::openDownloadsTab,
+                    onOpenSettings = { viewModel.setOverlay(BrowserOverlay.SETTINGS) }
                 )
                 BrowserOverlay.SETTINGS -> SettingsOverlay(
                     state = state,
@@ -2245,84 +2262,197 @@ private fun LibraryOverlay(
 @Composable
 private fun DownloadsOverlay(
     state: BrowserUiState,
+    isStandaloneTab: Boolean = false,
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onClearDownloads: () -> Unit
+    onClearDownloads: () -> Unit,
+    onRemoveDownload: (String) -> Unit,
+    onOpenFolder: () -> Unit,
+    onOpenDownloadsTab: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val colors = LocalParrotColors.current
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var selectedId by remember { mutableStateOf<String?>(null) }
+
+    val filtered = remember(state.downloads, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) state.downloads else state.downloads.filter { it.fileName.lowercase().contains(q) }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
-        ChromeSubScreenHeader(title = "Descargas", onBack = onBack)
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isStandaloneTab) {
+                    SmallSquareIcon(VectorIcons.BackArrow, colors.surfaceMuted, colors.textPrimary, onBack)
+                }
                 Text(
-                    text = "Descargas (${state.downloads.size})",
+                    text = "Descargas",
                     color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                if (state.downloads.isNotEmpty()) {
-                    FlatButton(
-                        text = "Limpiar lista",
-                        icon = VectorIcons.TrashBin,
-                        bg = colors.surfaceMuted,
-                        fg = colors.textPrimary,
-                        onClick = onClearDownloads
+            }
+            Box {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallSquareIcon(VectorIcons.BookmarkStar, colors.surfaceMuted, colors.textPrimary, onOpenFolder)
+                    SmallSquareIcon(VectorIcons.SearchLens, colors.surfaceMuted, colors.textPrimary) {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    }
+                    SmallSquareIcon(VectorIcons.MoreDots, colors.surfaceMuted, colors.textPrimary) {
+                        menuExpanded = true
+                    }
+                }
+                androidx.compose.material3.DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier.background(colors.surface)
+                ) {
+                    if (!isStandaloneTab) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Abrir página de descargas", color = colors.textPrimary, fontSize = 14.sp) },
+                            leadingIcon = { Icon(VectorIcons.DownloadArrow, null, tint = colors.textPrimary, modifier = Modifier.size(18.dp)) },
+                            onClick = { menuExpanded = false; onOpenDownloadsTab() }
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Borrar todo el historial de descarga", color = colors.textPrimary, fontSize = 14.sp) },
+                        leadingIcon = { Icon(VectorIcons.TrashBin, null, tint = colors.textPrimary, modifier = Modifier.size(18.dp)) },
+                        onClick = { menuExpanded = false; onClearDownloads() }
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Configuración de Descargas", color = colors.textPrimary, fontSize = 14.sp) },
+                        leadingIcon = { Icon(VectorIcons.SettingsSliders, null, tint = colors.textPrimary, modifier = Modifier.size(18.dp)) },
+                        onClick = { menuExpanded = false; onOpenSettings() }
                     )
                 }
             }
         }
-        if (state.downloads.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surface)
-                        .padding(22.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No hay descargas recientes en esta sesión.",
-                        color = colors.textSecondary,
-                        fontSize = 13.sp
-                    )
-                }
+
+        AnimatedVisibility(visible = showSearch) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surfaceMuted)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = colors.textPrimary, fontSize = 14.sp),
+                    decorationBox = { inner ->
+                        if (searchQuery.isEmpty()) Text("Buscar descargas...", color = colors.textSecondary, fontSize = 14.sp)
+                        inner()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        } else {
-            items(state.downloads, key = { it.id }) { dl ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surface)
-                        .clickable { onOpenUrl(dl.url) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = VectorIcons.DownloadArrow,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(dl.fileName, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(dl.url, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (filtered.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surface)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "Sin resultados para \"$searchQuery\"." else "No hay descargas recientes.",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            } else {
+                items(filtered, key = { it.id }) { dl ->
+                    val isSelected = selectedId == dl.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.surfaceMuted else Color.Transparent)
+                            .clickable {
+                                selectedId = if (isSelected) null else dl.id
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val lowerName = dl.fileName.lowercase()
+                        val badgeColor = when {
+                            lowerName.endsWith(".apk") -> Color(0xFF288E56)
+                            lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") -> Color(0xFF288E56)
+                            lowerName.endsWith(".zip") || lowerName.endsWith(".rar") -> Color(0xFFD6A83E)
+                            else -> colors.primary
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(badgeColor.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VectorIcons.DownloadArrow,
+                                contentDescription = null,
+                                tint = badgeColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = dl.fileName,
+                                color = if (dl.removed) colors.textSecondary else colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textDecoration = if (dl.removed) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
+                            )
+                            Text(
+                                text = if (dl.removed) "Quitado" else "Abrir archivo",
+                                color = if (dl.removed) colors.textSecondary else colors.primary,
+                                fontSize = 12.sp,
+                                modifier = if (dl.removed) Modifier else Modifier.clickable {
+                                    if (dl.url.startsWith("http")) onOpenUrl(dl.url) else onOpenFolder()
+                                }
+                            )
+                        }
+                        if (isSelected) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (!dl.removed) {
+                                    SmallSquareIcon(VectorIcons.BookmarkStar, colors.surface, colors.textPrimary, onOpenFolder)
+                                }
+                                SmallSquareIcon(VectorIcons.TrashBin, colors.surface, colors.textPrimary) {
+                                    onRemoveDownload(dl.id)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-    }
     }
 }
 
