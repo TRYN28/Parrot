@@ -166,6 +166,22 @@ fun createConfiguredWebView(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString() ?: return null
+                if (reqUrl.contains("googlevideo.com/videoplayback")) {
+                    val active = viewModel.uiState.value.activeTab
+                    val clean = reqUrl
+                        .replace(Regex("&range=[^&]+"), "")
+                        .replace(Regex("\\?range=[^&]+&?"), "?")
+                    val isAudio = clean.contains("mime=audio") || clean.contains("mime%3Daudio")
+                    val isVideo = clean.contains("mime=video") || clean.contains("mime%3Dvideo")
+                    if (isAudio || isVideo) {
+                        ParrotExtBridge.captureStreamFromNative(
+                            pageUrl = active.url,
+                            title = active.title,
+                            audioUrl = if (isAudio) clean else "",
+                            videoUrl = if (isVideo) clean else ""
+                        )
+                    }
+                }
                 if (viewModel.uiState.value.adblockEnabled && RustCore.shouldBlockUrl(reqUrl)) {
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }

@@ -148,6 +148,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         checkForUpdates(manual = false)
+        ParrotExtBridge.initYtDlAsync(application)
         RewardsReminderReceiver.scheduleDaily(application, _uiState.value.rewardsDailyNotifEnabled)
     }
 

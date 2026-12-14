@@ -131,6 +131,25 @@ class ParrotExtBridge(
             Thread { ensureYtDl(context) }.start()
         }
 
+        internal fun captureStreamFromNative(pageUrl: String, title: String, audioUrl: String, videoUrl: String) {
+            val l = pageUrl.lowercase()
+            val vid = runCatching {
+                when {
+                    l.contains("youtu.be/") -> pageUrl.substringAfter("youtu.be/").substringBefore("?").substringBefore("&").substringBefore("#").trim()
+                    l.contains("/shorts/") -> pageUrl.substringAfter("/shorts/").substringBefore("?").substringBefore("&").substringBefore("/").trim()
+                    l.contains("/live/") -> pageUrl.substringAfter("/live/").substringBefore("?").substringBefore("&").substringBefore("/").trim()
+                    l.contains("v=") -> pageUrl.substringAfter("v=").substringBefore("&").substringBefore("#").trim()
+                    else -> ""
+                }
+            }.getOrDefault("")
+            if (vid.isBlank()) return
+            val prev = capturedStreams[vid]
+            val t = title.ifBlank { prev?.first ?: "YouTube" }
+            val a = audioUrl.ifBlank { prev?.second ?: "" }
+            val v = videoUrl.ifBlank { prev?.third ?: "" }
+            capturedStreams[vid] = Triple(t, a, v)
+        }
+
         private fun ensureYtDl(context: Context): Boolean {
             if (ytDlInitialized) return true
             return synchronized(this) {
@@ -508,13 +527,16 @@ class ParrotExtBridge(
                 .toString()
     }
 
-    private fun downloadWithYtDl(url: String, optionId: String): Pair<String, File>? {
-        if (!ensureYtDl(context)) return null
+    private fun downloadWithYtDl(url: String, optionId: String): Result<Pair<String, File>> {
+        if (!ensureYtDl(context)) return Result.failure(IllegalStateException("Motor yt-dlp inicializando..."))
         return runCatching {
+            val cleanUrl = url.replace("://m.youtube.com", "://www.youtube.com")
             val tmpDir = File(context.cacheDir, "addocks_dl_${System.currentTimeMillis()}").apply { mkdirs() }
-            val req = YoutubeDLRequest(url)
+            val req = YoutubeDLRequest(cleanUrl)
             req.addOption("--no-playlist")
+            req.addOption("--no-check-certificates")
             req.addOption("--restrict-filenames")
+            req.addOption("--extractor-args", "youtube:player_client=android_vr,mweb,web")
             req.addOption("-o", "${tmpDir.absolutePath}/%(title).55B_${optionId}.%(ext)s")
             if (optionId.startsWith("audio_")) {
                 req.addOption("-x")
@@ -541,13 +563,15 @@ class ParrotExtBridge(
                 req.addOption("--merge-output-format", "mp4")
             }
             YoutubeDL.getInstance().execute(req, null, null)
-            val outFile = tmpDir.listFiles()?.firstOrNull { it.isFile && it.length() > 0 } ?: return@runCatching null
+            val outFile = tmpDir.listFiles()?.firstOrNull { it.isFile && it.length() > 0 }
+                ?: error("yt-dlp no generó archivo de salida")
             outFile.name to outFile
-        }.getOrNull()
+        }
     }
 
     internal fun downloadYouTubeMedia(url: String, optionId: String, upscaleMode: String): String {
-        downloadWithYtDl(url, optionId)?.let { (fileName, tmpFile) ->
+        val ytDlAttempt = downloadWithYtDl(url, optionId)
+        ytDlAttempt.getOrNull()?.let { (fileName, tmpFile) ->
             return runCatching {
                 val mime = when {
                     fileName.endsWith(".mp3", true) -> "audio/mpeg"
@@ -592,7 +616,10 @@ class ParrotExtBridge(
         return runCatching {
             val data = queryInnertubePlayer(videoId)
             val cap = capturedStreams[videoId]
-            if (data == null && cap == null) error("Reproduce un segundo el video o inténtalo de nuevo.")
+            if (data == null && cap == null) {
+                val reason = ytDlAttempt.exceptionOrNull()?.message?.take(120)
+                error(if (!reason.isNullOrBlank()) "No se pudo descargar ($reason)" else "Reproduce un segundo el video o inténtalo de nuevo.")
+            }
 
             val isAudio = optionId.startsWith("audio_")
             val rawTitle: String
