@@ -88,10 +88,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -2054,7 +2055,7 @@ private fun PasswordsOverlay(
     onBack: () -> Unit
 ) {
     val colors = LocalParrotColors.current
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var site by remember { mutableStateOf(state.activeTab.url.removePrefix("https://").removePrefix("http://").substringBefore("/")) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -2201,7 +2202,10 @@ private fun PasswordsOverlay(
                             icon = VectorIcons.UserAccount,
                             bg = colors.surfaceMuted,
                             fg = colors.textPrimary,
-                            onClick = { clipboard.setText(AnnotatedString(cred.password)) }
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("password", cred.password))
+                            }
                         )
                         Box(
                             modifier = Modifier
@@ -2601,7 +2605,7 @@ private fun SettingsOverlay(
     onRequestPip: () -> Unit
 ) {
     val colors = LocalParrotColors.current
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var section by remember { mutableStateOf(SettingsSection.HUB) }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
@@ -2971,7 +2975,10 @@ private fun SettingsOverlay(
                                     icon = VectorIcons.BookmarkStar,
                                     bg = colors.primarySoft,
                                     fg = colors.primary,
-                                    onClick = { clipboard.setText(AnnotatedString(viewModel.exportBackupJson())) }
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("backup", viewModel.exportBackupJson()))
+                                    }
                                 )
                                 FlatButton(
                                     modifier = Modifier.fillMaxWidth(),

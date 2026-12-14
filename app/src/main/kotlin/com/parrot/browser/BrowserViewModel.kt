@@ -1542,7 +1542,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val json = runCatching { JSONObject(raw) }.getOrNull()
             val ok = json?.optBoolean("ok", false) == true
             val msg = if (ok) {
-                "Descargado en ${json?.optString("file", "Descargas/AdDock")}"
+                "Descargado en ${json.optString("file", "Descargas/AdDock")}"
             } else {
                 json?.optString("error") ?: "Error al iniciar la descarga."
             }

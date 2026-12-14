@@ -30,6 +30,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -123,14 +124,16 @@ class MainActivity : ComponentActivity() {
             addAction(ACTION_MEDIA_REPEAT)
             addAction(ACTION_MEDIA_MUTE)
         }
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(pipActionReceiver, filter, RECEIVER_NOT_EXPORTED)
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 901)
             }
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(pipActionReceiver, filter)
         }
 
         intent?.dataString?.takeIf { it.startsWith("http") }?.let { initialUrl ->

@@ -114,6 +114,7 @@ fun createConfiguredWebView(
             viewModel.updateTabProgress(tabId = tab.id, isAtTop = scrollY <= 2)
         }
 
+        @Suppress("DEPRECATION")
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = !tab.isIncognito
@@ -507,6 +508,7 @@ fun ExtensionPopupWebView(
                     v.parent?.requestDisallowInterceptTouchEvent(true)
                     false
                 }
+                @Suppress("DEPRECATION")
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true

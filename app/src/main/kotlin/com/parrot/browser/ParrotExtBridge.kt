@@ -73,24 +73,29 @@ class ParrotExtBridge(
 
     @JavascriptInterface
     fun storageSet(extId: String, area: String, itemsJson: String) {
-        val prefs = prefsFor(extId, area)
-        val editor = prefs.edit()
-        val obj = JSONObject(itemsJson)
-        obj.keys().forEach { k ->
-            editor.putString(k, JSONObject.wrap(obj.get(k)).toString())
+        runCatching {
+            val prefs = prefsFor(extId, area)
+            val editor = prefs.edit()
+            val obj = JSONObject(itemsJson)
+            obj.keys().forEach { k ->
+                val wrapped = JSONObject.wrap(obj.opt(k)) ?: JSONObject.NULL
+                editor.putString(k, wrapped.toString())
+            }
+            editor.apply()
         }
-        editor.apply()
     }
 
     @JavascriptInterface
     fun storageRemove(extId: String, area: String, keysJson: String) {
-        val prefs = prefsFor(extId, area)
-        val editor = prefs.edit()
-        val arr = JSONArray(keysJson)
-        for (i in 0 until arr.length()) {
-            editor.remove(arr.optString(i))
+        runCatching {
+            val prefs = prefsFor(extId, area)
+            val editor = prefs.edit()
+            val arr = JSONArray(keysJson)
+            for (i in 0 until arr.length()) {
+                editor.remove(arr.optString(i))
+            }
+            editor.apply()
         }
-        editor.apply()
     }
 
     @JavascriptInterface
