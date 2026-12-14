@@ -1421,9 +1421,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 ytVideoOptions = emptyList()
             )
         }
+        ParrotExtBridge.initYtDlAsync(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             val bridge = ParrotExtBridge(getApplication(), this@BrowserViewModel)
-            val raw = bridge.fetchYouTubeFormats(url)
+            val raw = kotlinx.coroutines.withTimeoutOrNull(7_000L) { bridge.fetchYouTubeFormats(url) }
+                ?: JSONObject().put("ok", false).put("error", "Tiempo de espera agotado. Intenta de nuevo.").toString()
             val json = runCatching { JSONObject(raw) }.getOrNull()
             if (json != null && json.optBoolean("ok", false)) {
                 val audioList = mutableListOf<Pair<String, String>>()

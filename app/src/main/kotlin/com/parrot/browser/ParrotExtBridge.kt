@@ -127,6 +127,10 @@ class ParrotExtBridge(
         private val capturedStreams = java.util.concurrent.ConcurrentHashMap<String, Triple<String, String, String>>()
         @Volatile private var ytDlInitialized = false
 
+        internal fun initYtDlAsync(context: Context) {
+            Thread { ensureYtDl(context) }.start()
+        }
+
         private fun ensureYtDl(context: Context): Boolean {
             if (ytDlInitialized) return true
             return synchronized(this) {
@@ -435,55 +439,36 @@ class ParrotExtBridge(
             return JSONObject().put("ok", false).put("error", "Abre un video o canción en YouTube, TikTok, Instagram o SoundCloud.").toString()
         }
 
-        if (ensureYtDl(context)) {
-            val ytDlRes = runCatching {
-                val info = YoutubeDL.getInstance().getInfo(url)
-                val title = info.title?.takeIf { it.isNotBlank() } ?: "Multimedia"
-                val heights = info.formats
-                    ?.mapNotNull { it.height }
-                    ?.filter { it > 0 }
-                    ?.distinct()
-                    ?.sorted()
-                    ?.ifEmpty { listOf(360, 720, 1080) }
-                    ?: listOf(360, 720, 1080)
-                buildFormatsJson(title, heights)
-            }.getOrNull()
-            if (ytDlRes != null) return ytDlRes
-        }
-
+        val fallbackTitle = viewModel.uiState.value.activeTab.title.ifBlank { "Multimedia" }
         val videoId = extractYouTubeVideoId(url)
-            ?: return JSONObject().put("ok", false).put("error", "No se pudo analizar este enlace multimedia.").toString()
-
-        return runCatching {
-            val data = queryInnertubePlayer(videoId)
-            val cap = capturedStreams[videoId]
-            if (data == null && cap == null) {
-                error("Reproduce un segundo el video o inténtalo de nuevo.")
-            }
-            val title = data?.optJSONObject("videoDetails")?.optString("title", "Video")
-                ?: cap?.first?.ifBlank { "YouTube" } ?: "YouTube"
-            val heights = if (data != null) {
-                val streaming = data.optJSONObject("streamingData")
-                    ?: error("No hay streams disponibles para este video")
-                val allFormats = mutableListOf<JSONObject>()
-                streaming.optJSONArray("formats")?.let { arr ->
-                    for (i in 0 until arr.length()) allFormats.add(arr.getJSONObject(i))
-                }
-                streaming.optJSONArray("adaptiveFormats")?.let { arr ->
-                    for (i in 0 until arr.length()) allFormats.add(arr.getJSONObject(i))
-                }
-                allFormats
-                    .filter { it.has("url") && it.optInt("height", 0) > 0 }
-                    .map { it.optInt("height") }
-                    .distinct()
-                    .sorted()
-            } else {
-                if (!cap?.third.isNullOrBlank()) listOf(360, 720, 1080) else emptyList()
-            }
-            return buildFormatsJson(title, heights)
-        }.getOrElse { err ->
-            JSONObject().put("ok", false).put("error", err.message ?: "Error obteniendo formatos").toString()
+        if (videoId == null) {
+            // TikTok / Instagram / SoundCloud / Twitch / X / Facebook -> instant full quality menu
+            return buildFormatsJson(fallbackTitle, listOf(360, 480, 720, 1080, 1440))
         }
+
+        val data = runCatching { queryInnertubePlayer(videoId) }.getOrNull()
+        val cap = capturedStreams[videoId]
+        val title = data?.optJSONObject("videoDetails")?.optString("title", fallbackTitle)
+            ?: cap?.first?.ifBlank { fallbackTitle } ?: fallbackTitle
+        val heights = if (data != null) {
+            val streaming = data.optJSONObject("streamingData")
+            val allFormats = mutableListOf<JSONObject>()
+            streaming?.optJSONArray("formats")?.let { arr ->
+                for (i in 0 until arr.length()) allFormats.add(arr.getJSONObject(i))
+            }
+            streaming?.optJSONArray("adaptiveFormats")?.let { arr ->
+                for (i in 0 until arr.length()) allFormats.add(arr.getJSONObject(i))
+            }
+            allFormats
+                .filter { it.has("url") && it.optInt("height", 0) > 0 }
+                .map { it.optInt("height") }
+                .distinct()
+                .sorted()
+                .ifEmpty { listOf(360, 480, 720, 1080) }
+        } else {
+            listOf(360, 480, 720, 1080, 1440)
+        }
+        return buildFormatsJson(title, heights)
     }
 
     private fun buildFormatsJson(title: String, heights: List<Int>): String {
