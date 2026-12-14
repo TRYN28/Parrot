@@ -1407,11 +1407,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun isYouTubeWatchUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return (lower.contains("youtube.com/") && (lower.contains("v=") || lower.contains("/shorts/") || lower.contains("/live/") || lower.contains("/embed/"))) ||
-            lower.contains("youtu.be/")
-    }
+    fun isYouTubeWatchUrl(url: String): Boolean = ParrotExtBridge.isSupportedMediaUrl(url)
 
     fun openYouTubeDownloadSheet(url: String = _uiState.value.activeTab.url) {
         _uiState.update {

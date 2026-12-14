@@ -11,8 +11,8 @@ android {
         applicationId = "com.parrot.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "1.38.0"
+        versionCode = 39
+        versionName = "1.39.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -38,6 +38,12 @@ android {
         compose = true
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     sourceSets {
         getByName("main") {
             jniLibs.directories.add("src/main/jniLibs")
@@ -53,5 +59,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     implementation(libs.androidx.lifecycle.runtime.compose)
 }

@@ -8,6 +8,9 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -122,6 +125,32 @@ class ParrotExtBridge(
 
     companion object {
         private val capturedStreams = java.util.concurrent.ConcurrentHashMap<String, Triple<String, String, String>>()
+        @Volatile private var ytDlInitialized = false
+
+        private fun ensureYtDl(context: Context): Boolean {
+            if (ytDlInitialized) return true
+            return synchronized(this) {
+                if (ytDlInitialized) return@synchronized true
+                runCatching {
+                    YoutubeDL.getInstance().init(context.applicationContext)
+                    FFmpeg.getInstance().init(context.applicationContext)
+                    ytDlInitialized = true
+                    true
+                }.getOrDefault(false)
+            }
+        }
+
+        internal fun isSupportedMediaUrl(url: String): Boolean {
+            val l = url.lowercase()
+            return ((l.contains("youtube.com/") && (l.contains("v=") || l.contains("/shorts/") || l.contains("/live/") || l.contains("/embed/"))) ||
+                l.contains("youtu.be/")) ||
+                (l.contains("tiktok.com/") && (l.contains("/video/") || l.contains("/photo/") || l.contains("vm.tiktok.com"))) ||
+                (l.contains("instagram.com/") && (l.contains("/reel/") || l.contains("/p/") || l.contains("/tv/"))) ||
+                (l.contains("soundcloud.com/") && l.split("/").size >= 5) ||
+                (l.contains("twitch.tv/") && (l.contains("/videos/") || l.contains("/clip/"))) ||
+                ((l.contains("x.com/") || l.contains("twitter.com/")) && l.contains("/status/")) ||
+                (l.contains("facebook.com/") && (l.contains("/videos/") || l.contains("/reel/") || l.contains("/watch")))
+        }
     }
 
     @JavascriptInterface
@@ -402,8 +431,28 @@ class ParrotExtBridge(
     }
 
     internal fun fetchYouTubeFormats(url: String): String {
+        if (!isSupportedMediaUrl(url)) {
+            return JSONObject().put("ok", false).put("error", "Abre un video o canción en YouTube, TikTok, Instagram o SoundCloud.").toString()
+        }
+
+        if (ensureYtDl(context)) {
+            val ytDlRes = runCatching {
+                val info = YoutubeDL.getInstance().getInfo(url)
+                val title = info.title?.takeIf { it.isNotBlank() } ?: "Multimedia"
+                val heights = info.formats
+                    ?.mapNotNull { it.height }
+                    ?.filter { it > 0 }
+                    ?.distinct()
+                    ?.sorted()
+                    ?.ifEmpty { listOf(360, 720, 1080) }
+                    ?: listOf(360, 720, 1080)
+                buildFormatsJson(title, heights)
+            }.getOrNull()
+            if (ytDlRes != null) return ytDlRes
+        }
+
         val videoId = extractYouTubeVideoId(url)
-            ?: return JSONObject().put("ok", false).put("error", "URL de YouTube inválida").toString()
+            ?: return JSONObject().put("ok", false).put("error", "No se pudo analizar este enlace multimedia.").toString()
 
         return runCatching {
             val data = queryInnertubePlayer(videoId)
@@ -431,6 +480,13 @@ class ParrotExtBridge(
             } else {
                 if (!cap?.third.isNullOrBlank()) listOf(360, 720, 1080) else emptyList()
             }
+            return buildFormatsJson(title, heights)
+        }.getOrElse { err ->
+            JSONObject().put("ok", false).put("error", err.message ?: "Error obteniendo formatos").toString()
+        }
+    }
+
+    private fun buildFormatsJson(title: String, heights: List<Int>): String {
 
             val videoOptions = JSONArray()
             if (heights.isNotEmpty()) {
@@ -459,20 +515,94 @@ class ParrotExtBridge(
                 put(JSONObject().put("id", "audio_wav").put("label", "Audio Sin Compresión (WAV - Máxima calidad)"))
             }
 
-            JSONObject()
+            return JSONObject()
                 .put("ok", true)
                 .put("title", title)
                 .put("videoOptions", videoOptions)
                 .put("audioOptions", audioOptions)
                 .toString()
-        }.getOrElse { err ->
-            JSONObject().put("ok", false).put("error", err.message ?: "Error obteniendo formatos").toString()
-        }
+    }
+
+    private fun downloadWithYtDl(url: String, optionId: String): Pair<String, File>? {
+        if (!ensureYtDl(context)) return null
+        return runCatching {
+            val tmpDir = File(context.cacheDir, "addocks_dl_${System.currentTimeMillis()}").apply { mkdirs() }
+            val req = YoutubeDLRequest(url)
+            req.addOption("--no-playlist")
+            req.addOption("--restrict-filenames")
+            req.addOption("-o", "${tmpDir.absolutePath}/%(title).55B_${optionId}.%(ext)s")
+            if (optionId.startsWith("audio_")) {
+                req.addOption("-x")
+                when (optionId) {
+                    "audio_min" -> { req.addOption("--audio-format", "mp3"); req.addOption("--audio-quality", "64K") }
+                    "audio_128" -> { req.addOption("--audio-format", "m4a"); req.addOption("--audio-quality", "128K") }
+                    "audio_320" -> { req.addOption("--audio-format", "mp3"); req.addOption("--audio-quality", "320K") }
+                    "audio_opus" -> { req.addOption("--audio-format", "opus"); req.addOption("--audio-quality", "0") }
+                    "audio_flac" -> { req.addOption("--audio-format", "flac"); req.addOption("--audio-quality", "0") }
+                    "audio_wav" -> { req.addOption("--audio-format", "wav"); req.addOption("--audio-quality", "0") }
+                    else -> { req.addOption("--audio-format", "mp3"); req.addOption("--audio-quality", "0") }
+                }
+            } else {
+                val fmt = when {
+                    optionId == "video_min" -> "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst"
+                    optionId == "video_best" -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+                    optionId.startsWith("video_") -> {
+                        val h = optionId.removePrefix("video_").toIntOrNull() ?: 720
+                        "bestvideo[height<=$h][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$h]+bestaudio/best[height<=$h]/best"
+                    }
+                    else -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
+                }
+                req.addOption("-f", fmt)
+                req.addOption("--merge-output-format", "mp4")
+            }
+            YoutubeDL.getInstance().execute(req, null, null)
+            val outFile = tmpDir.listFiles()?.firstOrNull { it.isFile && it.length() > 0 } ?: return@runCatching null
+            outFile.name to outFile
+        }.getOrNull()
     }
 
     internal fun downloadYouTubeMedia(url: String, optionId: String, upscaleMode: String): String {
+        downloadWithYtDl(url, optionId)?.let { (fileName, tmpFile) ->
+            return runCatching {
+                val mime = when {
+                    fileName.endsWith(".mp3", true) -> "audio/mpeg"
+                    fileName.endsWith(".m4a", true) -> "audio/mp4"
+                    fileName.endsWith(".opus", true) -> "audio/opus"
+                    fileName.endsWith(".flac", true) -> "audio/flac"
+                    fileName.endsWith(".wav", true) -> "audio/wav"
+                    fileName.endsWith(".webm", true) -> "audio/webm"
+                    else -> "video/mp4"
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/AdDock")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: error("No se pudo crear el archivo en Descargas/AdDock")
+                    resolver.openOutputStream(itemUri)?.use { out ->
+                        tmpFile.inputStream().use { inp -> inp.copyTo(out, 16384) }
+                    } ?: error("No se pudo escribir el archivo")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(itemUri, values, null, null)
+                } else {
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AdDock").apply { mkdirs() }
+                    tmpFile.copyTo(File(dir, fileName), overwrite = true)
+                }
+                tmpFile.parentFile?.deleteRecursively()
+                viewModel.recordDownload(fileName, url)
+                JSONObject().put("ok", true).put("file", "Downloads/AdDock/$fileName").put("upscaleNote", "").toString()
+            }.getOrElse { err ->
+                JSONObject().put("ok", false).put("error", err.message ?: "Error guardando archivo").toString()
+            }
+        }
+
         val videoId = extractYouTubeVideoId(url)
-            ?: return JSONObject().put("ok", false).put("error", "URL de YouTube inválida").toString()
+            ?: return JSONObject().put("ok", false).put("error", "No se pudo descargar este enlace.").toString()
 
         return runCatching {
             val data = queryInnertubePlayer(videoId)
