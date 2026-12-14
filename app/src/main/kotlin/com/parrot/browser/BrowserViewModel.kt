@@ -8,8 +8,13 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.net.URLEncoder
+import java.util.Locale
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -102,7 +107,16 @@ data class BrowserUiState(
     val rewardsMobileSearches: Int = 20,
     val rewardsDesktopSearches: Int = 10,
     val rewardsDelaySeconds: Int = 8,
-    val rewardsRunningProgress: String? = null
+    val rewardsRunningProgress: String? = null,
+    val readingList: List<ReadingListItem> = emptyList(),
+    val collections: List<CollectionGroup> = emptyList(),
+    val profiles: List<UserProfile> = defaultProfiles(),
+    val activeProfileId: String = "default",
+    val startupMode: String = "new_tab",
+    val isReadingAloud: Boolean = false,
+    val siteInfoSheetVisible: Boolean = false,
+    val qrDialogUrl: String? = null,
+    val qrBitmap: ImageBitmap? = null
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -114,6 +128,10 @@ data class BrowserUiState(
             ThemeMode.DARK -> true
         }
 }
+
+private fun defaultProfiles(): List<UserProfile> = listOf(
+    UserProfile(id = "default", name = "Principal", email = "", provider = "local", avatarColorHex = 0xFF3A6B88, syncEnabled = false)
+)
 
 private fun defaultBookmarks(): List<BookmarkItem> = listOf(
     BookmarkItem("Google", "https://www.google.com"),
@@ -136,6 +154,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private var lastAutoUpdateCheckMs: Long = 0L
     private var rewardsJob: Job? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady: Boolean = false
 
     init {
         installBundledAdDockIfNeeded(application)
@@ -143,10 +163,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         refreshAccountStatus()
         refreshDefaultBrowserStatus()
         _uiState.update {
+            val savedStartup = prefs.getString("startup_mode", "new_tab") ?: "new_tab"
+            val restoredTabs = if (savedStartup == "continue") loadSavedSessionTabs() else emptyList()
             it.copy(
                 defaultBrowserPromptDismissed = prefs.getBoolean("default_browser_prompt_dismissed", false),
                 showDefaultExtIcon = prefs.getBoolean("show_default_ext_toolbar_icon", true),
-                homeStyle = prefs.getString("home_style", "chrome") ?: "chrome"
+                homeStyle = prefs.getString("home_style", "chrome") ?: "chrome",
+                startupMode = savedStartup,
+                readingList = loadReadingList(),
+                collections = loadCollections(),
+                profiles = loadProfiles(),
+                activeProfileId = prefs.getString("active_profile_id", "default") ?: "default",
+                tabs = if (restoredTabs.isNotEmpty()) restoredTabs else it.tabs,
+                activeTabId = if (restoredTabs.isNotEmpty()) restoredTabs.first().id else it.activeTabId
             )
         }
         checkForUpdates(manual = false)
@@ -1912,5 +1941,524 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun reload() {
         webViews[_uiState.value.activeTabId]?.reload()
+    }
+
+    // ==================== READING LIST (Chrome / Edge) ====================
+    private fun loadReadingList(): List<ReadingListItem> = runCatching {
+        val raw = prefs.getString("reading_list_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            ReadingListItem(
+                id = o.optString("id", "rl-$i"),
+                title = o.optString("title"),
+                url = o.optString("url"),
+                read = o.optBoolean("read", false),
+                timestamp = o.optLong("timestamp", 0L)
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveReadingList(list: List<ReadingListItem>) {
+        val arr = JSONArray()
+        list.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("id", r.id)
+                put("title", r.title)
+                put("url", r.url)
+                put("read", r.read)
+                put("timestamp", r.timestamp)
+            })
+        }
+        prefs.edit().putString("reading_list_json", arr.toString()).apply()
+    }
+
+    fun addCurrentToReadingList() {
+        val tab = _uiState.value.activeTab
+        if (!tab.url.startsWith("http")) {
+            _uiState.update { it.copy(statusMessage = "Abre una página web para guardarla en Lista de lectura.") }
+            return
+        }
+        if (_uiState.value.readingList.any { it.url == tab.url }) {
+            _uiState.update { it.copy(statusMessage = "Esta página ya está en tu Lista de lectura.") }
+            return
+        }
+        val item = ReadingListItem(
+            id = "rl-${System.currentTimeMillis()}",
+            title = tab.title.ifBlank { tab.url },
+            url = tab.url,
+            read = false,
+            timestamp = System.currentTimeMillis()
+        )
+        val next = listOf(item) + _uiState.value.readingList
+        saveReadingList(next)
+        _uiState.update { it.copy(readingList = next, statusMessage = "Guardado en Lista de lectura.") }
+    }
+
+    fun toggleReadingListRead(id: String) {
+        val next = _uiState.value.readingList.map { if (it.id == id) it.copy(read = !it.read) else it }
+        saveReadingList(next)
+        _uiState.update { it.copy(readingList = next) }
+    }
+
+    fun removeReadingListItem(id: String) {
+        val next = _uiState.value.readingList.filterNot { it.id == id }
+        saveReadingList(next)
+        _uiState.update { it.copy(readingList = next) }
+    }
+
+    // ==================== COLLECTIONS (Edge) ====================
+    private fun loadCollections(): List<CollectionGroup> = runCatching {
+        val raw = prefs.getString("collections_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val itemsArr = o.optJSONArray("items") ?: JSONArray()
+            val items = (0 until itemsArr.length()).map { j ->
+                val itObj = itemsArr.getJSONObject(j)
+                CollectionItem(
+                    id = itObj.optString("id", "ci-$j"),
+                    kind = itObj.optString("kind", "link"),
+                    title = itObj.optString("title"),
+                    url = itObj.optString("url"),
+                    note = itObj.optString("note")
+                )
+            }
+            CollectionGroup(id = o.optString("id", "col-$i"), name = o.optString("name"), items = items)
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveCollections(cols: List<CollectionGroup>) {
+        val arr = JSONArray()
+        cols.forEach { c ->
+            val itemsArr = JSONArray()
+            c.items.forEach { it ->
+                itemsArr.put(JSONObject().apply {
+                    put("id", it.id)
+                    put("kind", it.kind)
+                    put("title", it.title)
+                    put("url", it.url)
+                    put("note", it.note)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("name", c.name)
+                put("items", itemsArr)
+            })
+        }
+        prefs.edit().putString("collections_json", arr.toString()).apply()
+    }
+
+    fun createCollection(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val next = listOf(CollectionGroup(id = "col-${System.currentTimeMillis()}", name = clean)) + _uiState.value.collections
+        saveCollections(next)
+        _uiState.update { it.copy(collections = next, statusMessage = "Colección '$clean' creada.") }
+    }
+
+    fun deleteCollection(id: String) {
+        val next = _uiState.value.collections.filterNot { it.id == id }
+        saveCollections(next)
+        _uiState.update { it.copy(collections = next) }
+    }
+
+    fun addCurrentPageToCollection(collectionId: String) {
+        val tab = _uiState.value.activeTab
+        if (!tab.url.startsWith("http")) {
+            _uiState.update { it.copy(statusMessage = "Abre una página web primero.") }
+            return
+        }
+        val item = CollectionItem(
+            id = "ci-${System.currentTimeMillis()}",
+            kind = "link",
+            title = tab.title.ifBlank { tab.url },
+            url = tab.url
+        )
+        val next = _uiState.value.collections.map { c ->
+            if (c.id == collectionId) c.copy(items = listOf(item) + c.items) else c
+        }
+        saveCollections(next)
+        _uiState.update { it.copy(collections = next, statusMessage = "Página añadida a la colección.") }
+    }
+
+    fun addNoteToCollection(collectionId: String, note: String) {
+        val clean = note.trim()
+        if (clean.isEmpty()) return
+        val item = CollectionItem(
+            id = "cn-${System.currentTimeMillis()}",
+            kind = "note",
+            title = "Nota",
+            note = clean
+        )
+        val next = _uiState.value.collections.map { c ->
+            if (c.id == collectionId) c.copy(items = listOf(item) + c.items) else c
+        }
+        saveCollections(next)
+        _uiState.update { it.copy(collections = next, statusMessage = "Nota guardada.") }
+    }
+
+    fun removeCollectionItem(collectionId: String, itemId: String) {
+        val next = _uiState.value.collections.map { c ->
+            if (c.id == collectionId) c.copy(items = c.items.filterNot { it.id == itemId }) else c
+        }
+        saveCollections(next)
+        _uiState.update { it.copy(collections = next) }
+    }
+
+    fun openAllInCollection(collectionId: String) {
+        val col = _uiState.value.collections.firstOrNull { it.id == collectionId } ?: return
+        val links = col.items.filter { it.kind == "link" && it.url.startsWith("http") }.take(8)
+        if (links.isEmpty()) return
+        links.forEach { link -> newTab(url = link.url, isIncognito = false) }
+        setOverlay(BrowserOverlay.NONE)
+    }
+
+    // ==================== ADVANCED TAB ACTIONS ====================
+    fun togglePinTab(tabId: String) {
+        _uiState.update { st ->
+            val updated = st.tabs.map { if (it.id == tabId) it.copy(isPinned = !it.isPinned) else it }
+            val sorted = updated.sortedByDescending { it.isPinned }
+            st.copy(tabs = sorted)
+        }
+        saveSessionTabs()
+    }
+
+    fun duplicateTab(tabId: String) {
+        val src = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        newTab(url = src.url, isIncognito = src.isIncognito)
+        _uiState.update { it.copy(statusMessage = "Pestaña duplicada.") }
+    }
+
+    fun toggleMuteTab(tabId: String) {
+        var nowMuted = false
+        _uiState.update { st ->
+            st.copy(tabs = st.tabs.map { t ->
+                if (t.id == tabId) {
+                    nowMuted = !t.isMuted
+                    t.copy(isMuted = nowMuted)
+                } else t
+            })
+        }
+        val js = "document.querySelectorAll('video,audio').forEach(function(m){m.muted=${nowMuted};});"
+        webViews[tabId]?.evaluateJavascript(js, null)
+        _uiState.update { it.copy(statusMessage = if (nowMuted) "Sitio silenciado." else "Sonido activado.") }
+    }
+
+    fun closeOtherTabs(keepId: String) {
+        val st = _uiState.value
+        val toRemove = st.tabs.filter { it.id != keepId && !it.isPinned }
+        toRemove.forEach { t ->
+            webViews.remove(t.id)?.destroy()
+        }
+        val kept = st.tabs.filter { it.id == keepId || it.isPinned }
+        _uiState.update {
+            it.copy(
+                tabs = kept,
+                activeTabId = keepId,
+                closedTabs = (it.closedTabs + toRemove).takeLast(15),
+                statusMessage = if (toRemove.isNotEmpty()) "${toRemove.size} pestaña(s) cerrada(s)." else null
+            )
+        }
+        saveSessionTabs()
+    }
+
+    // ==================== IN-PAGE GOOGLE TRANSLATE ====================
+    fun translateActivePage() {
+        val wv = webViews[_uiState.value.activeTabId] ?: run {
+            _uiState.update { it.copy(statusMessage = "Abre una página web para traducirla.") }
+            return
+        }
+        _uiState.update { it.copy(statusMessage = "Traduciendo página al español...") }
+        val extractJs = """
+            (function(){
+              var nodes = [];
+              var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+              var n;
+              while ((n = walker.nextNode()) && nodes.length < 180) {
+                var p = n.parentElement;
+                if (!p) continue;
+                var tag = p.tagName;
+                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'CODE' || tag === 'PRE') continue;
+                var t = (n.nodeValue || '').trim();
+                if (t.length >= 3 && t.length <= 360) nodes.push(n);
+              }
+              window.__parrotTransNodes = nodes;
+              return JSON.stringify(nodes.map(function(x){ return x.nodeValue.trim(); }));
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(extractJs) { raw ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val texts = runCatching {
+                    val decoded = JSONTokenerUnwrap(raw)
+                    val arr = JSONArray(decoded)
+                    (0 until arr.length()).map { arr.optString(it) }
+                }.getOrDefault(emptyList())
+                if (texts.isEmpty()) {
+                    _uiState.update { it.copy(statusMessage = "No se encontró texto traducible en esta página.") }
+                    return@launch
+                }
+                val translated = mutableListOf<String>()
+                val chunkSize = 25
+                val sep = "\n|||\n"
+                for (i in texts.indices step chunkSize) {
+                    val chunk = texts.subList(i, minOf(i + chunkSize, texts.size))
+                    val joined = chunk.joinToString(sep)
+                    val resChunk = runCatching {
+                        val enc = URLEncoder.encode(joined, "UTF-8")
+                        val conn = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=$enc")
+                            .openConnection() as HttpURLConnection
+                        conn.connectTimeout = 8000
+                        conn.readTimeout = 8000
+                        conn.setRequestProperty("User-Agent", UserAgentProfile.CHROME_MOBILE.ua)
+                        val body = conn.inputStream.bufferedReader().readText()
+                        val root = JSONArray(body)
+                        val segs = root.getJSONArray(0)
+                        val sb = StringBuilder()
+                        for (k in 0 until segs.length()) {
+                            sb.append(segs.getJSONArray(k).optString(0))
+                        }
+                        sb.toString().split(Regex("\\s*\\|\\|\\|\\s*"))
+                    }.getOrNull()
+                    if (resChunk != null && resChunk.size == chunk.size) {
+                        translated.addAll(resChunk)
+                    } else {
+                        translated.addAll(chunk)
+                    }
+                }
+                val arrJson = JSONArray(translated).toString()
+                Handler(Looper.getMainLooper()).post {
+                    val applyJs = """
+                        (function(arr){
+                          var nodes = window.__parrotTransNodes || [];
+                          for (var i = 0; i < Math.min(nodes.length, arr.length); i++) {
+                            if (arr[i]) nodes[i].nodeValue = arr[i];
+                          }
+                        })($arrJson);
+                    """.trimIndent()
+                    wv.evaluateJavascript(applyJs, null)
+                    _uiState.update { it.copy(statusMessage = "Página traducida al español.") }
+                }
+            }
+        }
+    }
+
+    private fun JSONTokenerUnwrap(raw: String?): String {
+        if (raw.isNullOrBlank() || raw == "null") return "[]"
+        return if (raw.startsWith("\"") && raw.endsWith("\"")) {
+            JSONObject("{\"v\":$raw}").optString("v", "[]")
+        } else raw
+    }
+
+    // ==================== READ ALOUD (Edge Native TTS) ====================
+    fun toggleReadAloud() {
+        if (_uiState.value.isReadingAloud) {
+            stopReadAloud()
+            return
+        }
+        val wv = webViews[_uiState.value.activeTabId] ?: run {
+            _uiState.update { it.copy(statusMessage = "Abre una página web para leer en voz alta.") }
+            return
+        }
+        val js = "(function(){ var el = document.querySelector('article, main') || document.body; return (el && el.innerText ? el.innerText : '').replace(/\\s+/g,' ').trim().slice(0, 3800); })();"
+        wv.evaluateJavascript(js) { raw ->
+            val text = runCatching {
+                if (raw.isNullOrBlank() || raw == "null") "" else JSONObject("{\"v\":$raw}").optString("v", "")
+            }.getOrDefault("")
+            if (text.length < 10) {
+                _uiState.update { it.copy(statusMessage = "No hay suficiente texto para leer en esta página.") }
+                return@evaluateJavascript
+            }
+            speakText(text)
+        }
+    }
+
+    private fun speakText(text: String) {
+        val startSpeak = {
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    _uiState.update { it.copy(isReadingAloud = true) }
+                }
+                override fun onDone(utteranceId: String?) {
+                    _uiState.update { it.copy(isReadingAloud = false) }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    _uiState.update { it.copy(isReadingAloud = false) }
+                }
+            })
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "parrot_read_aloud")
+            _uiState.update { it.copy(isReadingAloud = true, statusMessage = "Leyendo página en voz alta...") }
+        }
+        if (tts != null && ttsReady) {
+            startSpeak()
+        } else {
+            tts = TextToSpeech(getApplication()) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.language = Locale.getDefault()
+                    startSpeak()
+                } else {
+                    _uiState.update { it.copy(statusMessage = "No se pudo iniciar la síntesis de voz.") }
+                }
+            }
+        }
+    }
+
+    fun stopReadAloud() {
+        runCatching { tts?.stop() }
+        _uiState.update { it.copy(isReadingAloud = false) }
+    }
+
+    // ==================== SITE INFO & QR SHARE ====================
+    fun setSiteInfoSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(siteInfoSheetVisible = visible) }
+    }
+
+    fun clearCurrentSiteCookies() {
+        val url = _uiState.value.activeTab.url
+        val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+        if (host.isNotBlank()) {
+            val cm = CookieManager.getInstance()
+            val raw = cm.getCookie(url).orEmpty()
+            raw.split(";").forEach { part ->
+                val name = part.substringBefore("=").trim()
+                if (name.isNotEmpty()) {
+                    cm.setCookie("https://$host", "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+                }
+            }
+            cm.flush()
+            WebStorage.getInstance().deleteOrigin("https://$host")
+            _uiState.update { it.copy(siteInfoSheetVisible = false, statusMessage = "Cookies de $host limpiadas.") }
+            reload()
+        }
+    }
+
+    fun openQrForCurrentPage() {
+        val url = _uiState.value.activeTab.url.takeIf { it.startsWith("http") } ?: "https://github.com/TRYN28/Parrot"
+        _uiState.update { it.copy(siteInfoSheetVisible = false, qrDialogUrl = url, qrBitmap = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bmp = runCatching {
+                val enc = URLEncoder.encode(url, "UTF-8")
+                val conn = URL("https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=8&data=$enc")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.inputStream.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            if (bmp != null) {
+                _uiState.update { it.copy(qrBitmap = bmp.asImageBitmap()) }
+            }
+        }
+    }
+
+    fun closeQrDialog() {
+        _uiState.update { it.copy(qrDialogUrl = null, qrBitmap = null) }
+    }
+
+    // ==================== PROFILES & STARTUP MODE ====================
+    private fun loadProfiles(): List<UserProfile> = runCatching {
+        val raw = prefs.getString("profiles_json", "") ?: ""
+        if (raw.isBlank()) return defaultProfiles()
+        val arr = JSONArray(raw)
+        if (arr.length() == 0) return defaultProfiles()
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            UserProfile(
+                id = o.optString("id", "prof-$i"),
+                name = o.optString("name", "Principal"),
+                email = o.optString("email"),
+                provider = o.optString("provider", "local"),
+                avatarColorHex = o.optLong("color", 0xFF3A6B88),
+                syncEnabled = o.optBoolean("sync", false)
+            )
+        }
+    }.getOrDefault(defaultProfiles())
+
+    private fun saveProfiles(list: List<UserProfile>) {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("email", p.email)
+                put("provider", p.provider)
+                put("color", p.avatarColorHex)
+                put("sync", p.syncEnabled)
+            })
+        }
+        prefs.edit().putString("profiles_json", arr.toString()).apply()
+    }
+
+    fun createProfile(name: String, colorHex: Long = 0xFF3A6B88) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val id = "prof-${System.currentTimeMillis()}"
+        val next = _uiState.value.profiles + UserProfile(id = id, name = clean, avatarColorHex = colorHex)
+        saveProfiles(next)
+        prefs.edit().putString("active_profile_id", id).apply()
+        _uiState.update { it.copy(profiles = next, activeProfileId = id, statusMessage = "Perfil '$clean' creado.") }
+    }
+
+    fun switchProfile(id: String) {
+        val prof = _uiState.value.profiles.firstOrNull { it.id == id } ?: return
+        prefs.edit().putString("active_profile_id", id).apply()
+        _uiState.update { it.copy(activeProfileId = id, statusMessage = "Perfil activo: ${prof.name}") }
+    }
+
+    fun toggleProfileSync(id: String) {
+        val next = _uiState.value.profiles.map { if (it.id == id) it.copy(syncEnabled = !it.syncEnabled) else it }
+        saveProfiles(next)
+        _uiState.update { it.copy(profiles = next) }
+    }
+
+    fun deleteProfile(id: String) {
+        if (_uiState.value.profiles.size <= 1) return
+        val next = _uiState.value.profiles.filterNot { it.id == id }
+        val nextActive = if (_uiState.value.activeProfileId == id) next.first().id else _uiState.value.activeProfileId
+        saveProfiles(next)
+        prefs.edit().putString("active_profile_id", nextActive).apply()
+        _uiState.update { it.copy(profiles = next, activeProfileId = nextActive) }
+    }
+
+    fun setStartupMode(mode: String) {
+        val clean = if (mode == "continue") "continue" else "new_tab"
+        prefs.edit().putString("startup_mode", clean).apply()
+        _uiState.update { it.copy(startupMode = clean) }
+        saveSessionTabs()
+    }
+
+    private fun saveSessionTabs() {
+        val urls = _uiState.value.tabs.filter { !it.isIncognito && it.url.startsWith("http") }.take(10)
+        val arr = JSONArray()
+        urls.forEach { t ->
+            arr.put(JSONObject().apply {
+                put("title", t.title)
+                put("url", t.url)
+                put("pinned", t.isPinned)
+            })
+        }
+        prefs.edit().putString("saved_session_tabs_json", arr.toString()).apply()
+    }
+
+    private fun loadSavedSessionTabs(): List<BrowserTab> = runCatching {
+        val raw = prefs.getString("saved_session_tabs_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            BrowserTab(
+                id = "tab-restored-$i",
+                title = o.optString("title", "Pestaña"),
+                url = o.optString("url", "parrot://newtab"),
+                isPinned = o.optBoolean("pinned", false)
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    override fun onCleared() {
+        super.onCleared()
+        saveSessionTabs()
+        runCatching { tts?.stop(); tts?.shutdown() }
     }
 }

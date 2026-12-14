@@ -38,6 +38,7 @@ enum class BrowserOverlay {
     TABS,
     EXTENSIONS,
     LIBRARY,
+    COLLECTIONS,
     PASSWORDS,
     DOWNLOADS,
     SETTINGS
@@ -49,11 +50,44 @@ data class BrowserTab(
     val url: String = "https://www.google.com",
     val isIncognito: Boolean = false,
     val isDesktop: Boolean = false,
+    val isPinned: Boolean = false,
+    val isMuted: Boolean = false,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val progress: Int = 100,
     val isLoading: Boolean = false,
     val isAtTop: Boolean = true
+)
+
+data class ReadingListItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val read: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class CollectionItem(
+    val id: String,
+    val kind: String, // "link" | "note"
+    val title: String,
+    val url: String = "",
+    val note: String = ""
+)
+
+data class CollectionGroup(
+    val id: String,
+    val name: String,
+    val items: List<CollectionItem> = emptyList()
+)
+
+data class UserProfile(
+    val id: String,
+    val name: String,
+    val email: String = "",
+    val provider: String = "local",
+    val avatarColorHex: Long = 0xFF3A6B88,
+    val syncEnabled: Boolean = false
 )
 
 data class ExtensionInfo(

@@ -210,9 +210,12 @@ fun ParrotBrowserScreen(
                     } else {
                         VectorIcons.SearchLens
                     },
-                    contentDescription = null,
+                    contentDescription = "Información del sitio",
                     tint = if (activeTab.url.startsWith("https://")) colors.primary else colors.textSecondary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { viewModel.setSiteInfoSheetVisible(true) }
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 BasicTextField(
@@ -603,6 +606,71 @@ fun ParrotBrowserScreen(
                 }
             }
 
+            if (omniboxFocused && addressValue.text.trim().isNotEmpty() && state.activeOverlay == BrowserOverlay.NONE) {
+                val q = addressValue.text.trim().lowercase()
+                val matchingTabs = state.tabs.filter {
+                    it.id != state.activeTabId && (it.title.lowercase().contains(q) || it.url.lowercase().contains(q))
+                }.take(2)
+                val matchingLinks = (state.bookmarks.map { it.title to it.url } + state.history.map { it.title to it.url })
+                    .distinctBy { it.second }
+                    .filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
+                    .take(4)
+                if (matchingTabs.isNotEmpty() || matchingLinks.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surface)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        matchingTabs.forEach { t ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.primarySoft)
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        omniboxFocused = false
+                                        viewModel.selectTab(t.id)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(VectorIcons.TabsGrid, null, tint = colors.primary, modifier = Modifier.size(15.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(t.title.ifBlank { t.url }, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Cambiar a pestaña abierta", color = colors.primary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        matchingLinks.forEach { (title, url) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        omniboxFocused = false
+                                        viewModel.navigateActiveTab(url)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(VectorIcons.SearchLens, null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(title.ifBlank { url }, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(url, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (!state.isDefaultBrowser && !state.defaultBrowserPromptDismissed && state.availableUpdate == null && state.activeOverlay == BrowserOverlay.NONE) {
                 Row(
                     modifier = Modifier
@@ -768,6 +836,10 @@ fun ParrotBrowserScreen(
                     state = state,
                     onSelectTab = viewModel::selectTab,
                     onCloseTab = viewModel::closeTab,
+                    onTogglePin = viewModel::togglePinTab,
+                    onDuplicateTab = viewModel::duplicateTab,
+                    onToggleMute = viewModel::toggleMuteTab,
+                    onCloseOtherTabs = { viewModel.closeOtherTabs(state.activeTabId) },
                     onNewTab = { viewModel.newTab() },
                     onNewIncognito = { viewModel.newTab(isIncognito = true) },
                     onReopenClosed = viewModel::reopenLastClosedTab,
@@ -796,6 +868,11 @@ fun ParrotBrowserScreen(
                     onOpenUrl = viewModel::navigateActiveTab,
                     onBookmarkCurrent = viewModel::toggleBookmarkCurrent,
                     onClearHistory = viewModel::clearHistory
+                )
+                BrowserOverlay.COLLECTIONS -> CollectionsAndReadingOverlay(
+                    state = state,
+                    viewModel = viewModel,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) }
                 )
                 BrowserOverlay.PASSWORDS -> PasswordsOverlay(
                     state = state,
@@ -1162,6 +1239,174 @@ fun ParrotBrowserScreen(
                     )
                 }
             }
+
+            // Floating Read Aloud active indicator pill
+            if (state.isReadingAloud) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 86.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(colors.surface)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(VectorIcons.Headphones, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                    Text("Leyendo en voz alta...", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    FlatButton(
+                        text = "Detener",
+                        icon = VectorIcons.CloseIcon,
+                        bg = colors.dangerSoft,
+                        fg = colors.danger,
+                        onClick = { viewModel.stopReadAloud() }
+                    )
+                }
+            }
+
+            // Site Info & Cookies Modal Sheet
+            if (state.siteInfoSheetVisible) {
+                val siteHost = runCatching { android.net.Uri.parse(activeTab.url).host.orEmpty() }.getOrDefault("").ifBlank { activeTab.url }
+                val isHttps = activeTab.url.startsWith("https://")
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { viewModel.setSiteInfoSheetVisible(false) },
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                            .background(colors.surface)
+                            .clickable(enabled = false) {}
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isHttps) colors.primarySoft else colors.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.LockShield, null, tint = if (isHttps) colors.primary else colors.textSecondary, modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(siteHost, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (isHttps) "Conexión segura (HTTPS)" else "Sitio local o sin cifrar", color = colors.textSecondary, fontSize = 12.sp)
+                            }
+                            SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary) {
+                                viewModel.setSiteInfoSheetVisible(false)
+                            }
+                        }
+                        ToggleRow(
+                            title = "Bloqueador AdDock activo",
+                            checked = state.adblockEnabled,
+                            onCheckedChange = viewModel::setAdblockEnabled
+                        )
+                        ToggleRow(
+                            title = "Vista de escritorio",
+                            checked = activeTab.isDesktop,
+                            onCheckedChange = { viewModel.toggleDesktopForActiveTab() }
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Limpiar cookies",
+                                icon = VectorIcons.TrashBin,
+                                bg = colors.dangerSoft,
+                                fg = colors.danger,
+                                onClick = { viewModel.clearCurrentSiteCookies() }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Código QR",
+                                icon = VectorIcons.ShareIcon,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = { viewModel.openQrForCurrentPage() }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // QR Code Share Modal Dialog
+            val qrUrl = state.qrDialogUrl
+            if (qrUrl != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { viewModel.closeQrDialog() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(colors.surface)
+                            .clickable(enabled = false) {}
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Código QR", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary) {
+                                viewModel.closeQrDialog()
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(224.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bmp = state.qrBitmap
+                            if (bmp != null) {
+                                Image(bitmap = bmp, contentDescription = "Código QR", modifier = Modifier.size(204.dp))
+                            } else {
+                                Text("Generando QR...", color = Color(0xFF4A5056), fontSize = 13.sp)
+                            }
+                        }
+                        Text(qrUrl, color = colors.textSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Copiar",
+                                icon = VectorIcons.BookmarkStar,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("url", qrUrl))
+                                    viewModel.closeQrDialog()
+                                }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Compartir",
+                                icon = VectorIcons.ShareIcon,
+                                bg = colors.primary,
+                                fg = colors.onPrimary,
+                                onClick = {
+                                    viewModel.closeQrDialog()
+                                    viewModel.shareCurrentPage(context)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1316,6 +1561,11 @@ private fun ChromeOverflowMenu(
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.LIBRARY) }
         )
         ChromeMenuItem(
+            icon = VectorIcons.BookReader,
+            label = "Lista de lectura y Colecciones",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.COLLECTIONS) }
+        )
+        ChromeMenuItem(
             icon = VectorIcons.UserAccount,
             label = "Gestor de contraseñas",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
@@ -1341,6 +1591,21 @@ private fun ChromeOverflowMenu(
             icon = VectorIcons.BookReader,
             label = "Modo Lectura",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.openReaderMode() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.ReloadIcon,
+            label = "Traducir página al español",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.translateActivePage() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.Headphones,
+            label = if (state.isReadingAloud) "Detener lectura en voz alta" else "Leer en voz alta",
+            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.toggleReadAloud() }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.ShareIcon,
+            label = "Código QR de esta página",
+            onClick = { onDismiss(); viewModel.openQrForCurrentPage() }
         )
         ChromeMenuItem(
             icon = VectorIcons.DesktopMonitor,
@@ -1600,12 +1865,22 @@ private fun TabsOverlay(
     state: BrowserUiState,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onDuplicateTab: (String) -> Unit,
+    onToggleMute: (String) -> Unit,
+    onCloseOtherTabs: () -> Unit,
     onNewTab: () -> Unit,
     onNewIncognito: () -> Unit,
     onReopenClosed: () -> Unit,
     onDone: () -> Unit
 ) {
     val colors = LocalParrotColors.current
+    var tabSearch by remember { mutableStateOf("") }
+    val filteredTabs = remember(state.tabs, tabSearch) {
+        val q = tabSearch.trim().lowercase()
+        if (q.isEmpty()) state.tabs
+        else state.tabs.filter { it.title.lowercase().contains(q) || it.url.lowercase().contains(q) }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1635,6 +1910,47 @@ private fun TabsOverlay(
             )
             SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary, onDone)
         }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surfaceMuted)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(VectorIcons.SearchLens, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                BasicTextField(
+                    value = tabSearch,
+                    onValueChange = { tabSearch = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                    cursorBrush = SolidColor(colors.primary),
+                    decorationBox = { inner ->
+                        if (tabSearch.isEmpty()) {
+                            Text("Buscar entre ${state.tabs.size} pestaña(s)...", color = colors.textSecondary, fontSize = 13.sp)
+                        }
+                        inner()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (state.tabs.size > 1) {
+                FlatButton(
+                    text = "Cerrar otras",
+                    icon = VectorIcons.TrashBin,
+                    bg = colors.dangerSoft,
+                    fg = colors.danger,
+                    onClick = onCloseOtherTabs
+                )
+            }
+        }
         if (state.closedTabs.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             FlatButton(
@@ -1654,7 +1970,7 @@ private fun TabsOverlay(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 16.dp)
         ) {
-            gridItems(state.tabs, key = { it.id }) { tab ->
+            gridItems(filteredTabs, key = { it.id }) { tab ->
                 val isCurrent = tab.id == state.activeTabId
                 val preview = state.tabPreviews[tab.id]
                 val domain = tab.url
@@ -1794,6 +2110,336 @@ private fun TabsOverlay(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                    }
+                    // Quick mobile tab actions strip (Pin, Mute, Duplicate)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceMuted.copy(alpha = 0.8f))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (tab.isPinned) colors.primarySoft else Color.Transparent)
+                                .clickable { onTogglePin(tab.id) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (tab.isPinned) "Fijada" else "Fijar",
+                                color = if (tab.isPinned) colors.primary else colors.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (tab.isMuted) colors.dangerSoft else Color.Transparent)
+                                .clickable { onToggleMute(tab.id) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (tab.isMuted) "Silenc." else "Audio",
+                                color = if (tab.isMuted) colors.danger else colors.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onDuplicateTab(tab.id) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "Duplicar",
+                                color = colors.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionsAndReadingOverlay(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    var activeTab by remember { mutableStateOf(0) } // 0 = Reading List, 1 = Collections
+    var newColName by remember { mutableStateOf("") }
+    var noteForColId by remember { mutableStateOf<String?>(null) }
+    var noteDraft by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(title = "Lectura y Colecciones", onBack = onBack)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlatButton(
+                modifier = Modifier.weight(1f),
+                text = "Lista de lectura (${state.readingList.size})",
+                icon = VectorIcons.BookReader,
+                bg = if (activeTab == 0) colors.primary else colors.surfaceMuted,
+                fg = if (activeTab == 0) colors.onPrimary else colors.textPrimary,
+                onClick = { activeTab = 0 }
+            )
+            FlatButton(
+                modifier = Modifier.weight(1f),
+                text = "Colecciones (${state.collections.size})",
+                icon = VectorIcons.BookmarkStar,
+                bg = if (activeTab == 1) colors.primary else colors.surfaceMuted,
+                fg = if (activeTab == 1) colors.onPrimary else colors.textPrimary,
+                onClick = { activeTab = 1 }
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
+            if (activeTab == 0) {
+                item {
+                    FlatButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = "Guardar página actual para leer después",
+                        icon = VectorIcons.PlusIcon,
+                        bg = colors.primarySoft,
+                        fg = colors.primary,
+                        onClick = { viewModel.addCurrentToReadingList() }
+                    )
+                }
+                if (state.readingList.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surface).padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Tu lista de lectura está vacía", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Guarda artículos y páginas para leerlos más tarde.", color = colors.textSecondary, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    items(state.readingList, key = { it.id }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
+                                .clickable {
+                                    viewModel.navigateActiveTab(item.url)
+                                    onBack()
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title.ifBlank { item.url },
+                                    color = if (item.read) colors.textSecondary else colors.textPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(item.url, color = colors.textSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FlatButton(
+                                text = if (item.read) "Leído" else "Marcar",
+                                icon = VectorIcons.CheckMark,
+                                bg = if (item.read) colors.surfaceMuted else colors.primarySoft,
+                                fg = if (item.read) colors.textSecondary else colors.primary,
+                                onClick = { viewModel.toggleReadingListRead(item.id) }
+                            )
+                            SmallSquareIcon(VectorIcons.TrashBin, colors.dangerSoft, colors.danger) {
+                                viewModel.removeReadingListItem(item.id)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceMuted)
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                        ) {
+                            BasicTextField(
+                                value = newColName,
+                                onValueChange = { newColName = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                                cursorBrush = SolidColor(colors.primary),
+                                decorationBox = { inner ->
+                                    if (newColName.isEmpty()) Text("Nueva colección (ej. Trabajo)...", color = colors.textSecondary, fontSize = 13.5.sp)
+                                    inner()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        FlatButton(
+                            text = "Crear",
+                            icon = VectorIcons.PlusIcon,
+                            bg = colors.primary,
+                            fg = colors.onPrimary,
+                            onClick = {
+                                if (newColName.isNotBlank()) {
+                                    viewModel.createCollection(newColName)
+                                    newColName = ""
+                                }
+                            }
+                        )
+                    }
+                }
+                if (state.collections.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surface).padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Aún no tienes colecciones", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Agrupa enlaces y notas rápidas como en Edge.", color = colors.textSecondary, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    items(state.collections, key = { it.id }) { col ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.surface)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("${col.name} (${col.items.size})", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                SmallSquareIcon(VectorIcons.TrashBin, colors.dangerSoft, colors.danger) {
+                                    viewModel.deleteCollection(col.id)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "+ Página",
+                                    icon = VectorIcons.PlusIcon,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = { viewModel.addCurrentPageToCollection(col.id) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "+ Nota",
+                                    icon = VectorIcons.BookReader,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { noteForColId = if (noteForColId == col.id) null else col.id }
+                                )
+                                if (col.items.any { it.kind == "link" }) {
+                                    FlatButton(
+                                        text = "Abrir",
+                                        icon = VectorIcons.TabsGrid,
+                                        bg = colors.secondarySoft,
+                                        fg = colors.secondary,
+                                        onClick = { viewModel.openAllInCollection(col.id) }
+                                    )
+                                }
+                            }
+                            if (noteForColId == col.id) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.surfaceMuted)
+                                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
+                                        BasicTextField(
+                                            value = noteDraft,
+                                            onValueChange = { noteDraft = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                                            cursorBrush = SolidColor(colors.primary),
+                                            decorationBox = { inner ->
+                                                if (noteDraft.isEmpty()) Text("Escribe una nota...", color = colors.textSecondary, fontSize = 13.sp)
+                                                inner()
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    FlatButton(
+                                        text = "Guardar",
+                                        icon = VectorIcons.CheckMark,
+                                        bg = colors.primary,
+                                        fg = colors.onPrimary,
+                                        onClick = {
+                                            if (noteDraft.isNotBlank()) {
+                                                viewModel.addNoteToCollection(col.id, noteDraft)
+                                                noteDraft = ""
+                                                noteForColId = null
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            col.items.forEach { it ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceMuted)
+                                        .clickable(enabled = it.kind == "link") {
+                                            viewModel.navigateActiveTab(it.url)
+                                            onBack()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (it.kind == "note") it.note else it.title.ifBlank { it.url },
+                                            color = colors.textPrimary,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (it.kind == "link") {
+                                            Text(it.url, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    SmallSquareIcon(VectorIcons.CloseIcon, colors.surface, colors.textSecondary) {
+                                        viewModel.removeCollectionItem(col.id, it.id)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2761,6 +3407,101 @@ private fun SettingsOverlay(
                                     bg = colors.primarySoft,
                                     fg = colors.primary,
                                     onClick = { viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
+                                )
+                            }
+                        }
+                        item {
+                            var newProfName by remember { mutableStateOf("") }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Perfiles de Parrot", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.surfaceMuted)
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        BasicTextField(
+                                            value = newProfName,
+                                            onValueChange = { newProfName = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                                            cursorBrush = SolidColor(colors.primary),
+                                            decorationBox = { inner ->
+                                                if (newProfName.isEmpty()) Text("Nuevo perfil (ej. Trabajo)", color = colors.textSecondary, fontSize = 13.5.sp)
+                                                inner()
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    FlatButton(
+                                        text = "Crear",
+                                        icon = VectorIcons.PlusIcon,
+                                        bg = colors.primary,
+                                        fg = colors.onPrimary,
+                                        onClick = {
+                                            if (newProfName.isNotBlank()) {
+                                                viewModel.createProfile(newProfName)
+                                                newProfName = ""
+                                            }
+                                        }
+                                    )
+                                }
+                                state.profiles.forEach { prof ->
+                                    val isActive = prof.id == state.activeProfileId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isActive) colors.primarySoft else colors.surfaceMuted)
+                                            .clickable { viewModel.switchProfile(prof.id) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color(prof.avatarColorHex)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(prof.name.take(1).uppercase(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isActive) "${prof.name} (Activo)" else prof.name,
+                                                color = colors.textPrimary,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = if (prof.syncEnabled) "Sincronizado" else "Perfil local",
+                                                color = colors.textSecondary,
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
+                                        if (state.profiles.size > 1) {
+                                            SmallSquareIcon(VectorIcons.TrashBin, colors.dangerSoft, colors.danger) {
+                                                viewModel.deleteProfile(prof.id)
+                                            }
+                                        }
+                                    }
+                                }
+                                ToggleRow(
+                                    title = "Continuar donde lo dejaste al abrir",
+                                    checked = state.startupMode == "continue",
+                                    onCheckedChange = { enabled ->
+                                        viewModel.setStartupMode(if (enabled) "continue" else "new_tab")
+                                    }
                                 )
                             }
                         }
