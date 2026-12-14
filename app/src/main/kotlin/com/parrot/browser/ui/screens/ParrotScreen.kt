@@ -865,37 +865,61 @@ fun ParrotBrowserScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Animated Green Download Button with Notification Badge when a YouTube song/video is detected
+                    // Animated Green Download Button with Notification Badge + Live % Ring
+                    val activeDl = state.activeDownload
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = showGreenYouTubeDownload,
+                        visible = showGreenYouTubeDownload || activeDl != null,
                         enter = fadeIn(tween(240)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
                         exit = fadeOut(tween(160)) + scaleOut(tween(160))
                     ) {
-                        Box(modifier = Modifier.size(44.dp)) {
+                        Box(modifier = Modifier.size(46.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .align(Alignment.Center)
-                                    .clip(RoundedCornerShape(21.dp))
+                                    .clip(RoundedCornerShape(22.dp))
                                     .background(Color(0xFF288E56))
-                                    .clickable { viewModel.openYouTubeDownloadSheet(activeTab.url) },
+                                    .clickable {
+                                        if (activeDl != null) viewModel.openDownloadsTab()
+                                        else viewModel.openYouTubeDownloadSheet(activeTab.url)
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = VectorIcons.DownloadArrow,
-                                    contentDescription = "Descargar música o video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                if (activeDl != null) {
+                                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawArc(
+                                            color = Color(0xFF8CF4B8),
+                                            startAngle = -90f,
+                                            sweepAngle = 360f * (activeDl.pct.coerceIn(0, 100) / 100f),
+                                            useCenter = false,
+                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx())
+                                        )
+                                    }
+                                    Text(
+                                        text = "${activeDl.pct}%",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = VectorIcons.DownloadArrow,
+                                        contentDescription = "Descargar música o video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            if (activeDl == null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .align(Alignment.TopEnd)
+                                        .scale(pulseScale)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF63E69A))
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(11.dp)
-                                    .align(Alignment.TopEnd)
-                                    .scale(pulseScale)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF63E69A))
-                            )
                         }
                     }
 
@@ -952,6 +976,87 @@ fun ParrotBrowserScreen(
                     onSelectOption = { viewModel.startYouTubeMediaDownload(it) },
                     onDismiss = { viewModel.closeYouTubeDownloadSheet() }
                 )
+            }
+
+            // Live Download Manager Floating Card (like Edge/Chrome active download popup)
+            val popupDl = state.activeDownload
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.activeDownloadPopupVisible && popupDl != null,
+                enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 },
+                exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 12.dp, start = 12.dp)
+            ) {
+                if (popupDl != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surface,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier
+                            .widthIn(min = 240.dp, max = 330.dp)
+                            .clickable { viewModel.openDownloadsTab() }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Descargando", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary) {
+                                    viewModel.dismissActiveDownloadPopup()
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surfaceMuted)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(VectorIcons.DownloadArrow, null, tint = Color(0xFF288E56), modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = popupDl.fileName,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = popupDl.detail,
+                                        color = colors.textSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(colors.surface)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth((popupDl.pct.coerceIn(2, 100) / 100f))
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Color(0xFF288E56))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Reader Mode Overlay

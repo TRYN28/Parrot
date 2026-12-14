@@ -527,7 +527,11 @@ class ParrotExtBridge(
                 .toString()
     }
 
-    private fun downloadWithYtDl(url: String, optionId: String): Result<Pair<String, File>> {
+    private fun downloadWithYtDl(
+        url: String,
+        optionId: String,
+        onProgress: (Int, String) -> Unit
+    ): Result<Pair<String, File>> {
         if (!ensureYtDl(context)) return Result.failure(IllegalStateException("Motor yt-dlp inicializando..."))
         return runCatching {
             val cleanUrl = url.replace("://m.youtube.com", "://www.youtube.com")
@@ -535,11 +539,13 @@ class ParrotExtBridge(
             val req = YoutubeDLRequest(cleanUrl)
             req.addOption("--no-playlist")
             req.addOption("--no-check-certificates")
-            req.addOption("--restrict-filenames")
+            req.addOption("--windows-filenames")
+            req.addOption("--add-metadata")
             req.addOption("--extractor-args", "youtube:player_client=android_vr,mweb,web")
-            req.addOption("-o", "${tmpDir.absolutePath}/%(title).55B_${optionId}.%(ext)s")
+            req.addOption("-o", "${tmpDir.absolutePath}/%(title).90s.%(ext)s")
             if (optionId.startsWith("audio_")) {
                 req.addOption("-x")
+                if (optionId != "audio_wav") req.addOption("--embed-thumbnail")
                 when (optionId) {
                     "audio_min" -> { req.addOption("--audio-format", "mp3"); req.addOption("--audio-quality", "64K") }
                     "audio_128" -> { req.addOption("--audio-format", "m4a"); req.addOption("--audio-quality", "128K") }
@@ -561,16 +567,26 @@ class ParrotExtBridge(
                 }
                 req.addOption("-f", fmt)
                 req.addOption("--merge-output-format", "mp4")
+                req.addOption("--embed-thumbnail")
             }
-            YoutubeDL.getInstance().execute(req, null, null)
+            YoutubeDL.getInstance().execute(req, null) { progress, eta, line ->
+                val p = progress.toInt().coerceIn(1, 99)
+                val info = if (eta > 0) "$p% · ${eta}s restantes" else "$p%"
+                onProgress(p, info)
+            }
             val outFile = tmpDir.listFiles()?.firstOrNull { it.isFile && it.length() > 0 }
                 ?: error("yt-dlp no generó archivo de salida")
             outFile.name to outFile
         }
     }
 
-    internal fun downloadYouTubeMedia(url: String, optionId: String, upscaleMode: String): String {
-        val ytDlAttempt = downloadWithYtDl(url, optionId)
+    internal fun downloadYouTubeMedia(
+        url: String,
+        optionId: String,
+        upscaleMode: String,
+        onProgress: (Int, String) -> Unit = { _, _ -> }
+    ): String {
+        val ytDlAttempt = downloadWithYtDl(url, optionId, onProgress)
         ytDlAttempt.getOrNull()?.let { (fileName, tmpFile) ->
             return runCatching {
                 val mime = when {
@@ -694,8 +710,8 @@ class ParrotExtBridge(
                 }
                 ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
             }
-            val safeTitle = rawTitle.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().take(60).ifBlank { "AdDock_Media" }
-            val fileName = "${safeTitle}_${optionId}.$ext"
+            val safeTitle = rawTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifBlank { "Multimedia" }
+            val fileName = "$safeTitle.$ext"
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
                 readTimeout = 60000
@@ -708,6 +724,27 @@ class ParrotExtBridge(
                 error("YouTube rechazó la descarga (HTTP ${conn.responseCode})")
             }
 
+            val totalLen = conn.contentLengthLong.coerceAtLeast(0L)
+            fun copyWithProgress(inp: java.io.InputStream, out: java.io.OutputStream) {
+                val buf = ByteArray(32768)
+                var total = 0L
+                var lastPct = -1
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                    if (totalLen > 0) {
+                        val pct = ((total * 100L) / totalLen).toInt().coerceIn(1, 99)
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            val dlMb = String.format(java.util.Locale.US, "%.1f", total / 1048576.0)
+                            val totMb = String.format(java.util.Locale.US, "%.1f", totalLen / 1048576.0)
+                            onProgress(pct, "$dlMb MB de $totMb MB ($pct%)")
+                        }
+                    }
+                }
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -719,7 +756,7 @@ class ParrotExtBridge(
                 val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: error("No se pudo crear el archivo en Descargas/AdDock")
                 resolver.openOutputStream(itemUri)?.use { out ->
-                    conn.inputStream.use { inp -> inp.copyTo(out, 16384) }
+                    conn.inputStream.use { inp -> copyWithProgress(inp, out) }
                 } ?: error("No se pudo escribir el archivo")
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -732,7 +769,7 @@ class ParrotExtBridge(
                 dir.mkdirs()
                 val outFile = File(dir, fileName)
                 FileOutputStream(outFile).use { out ->
-                    conn.inputStream.use { inp -> inp.copyTo(out, 16384) }
+                    conn.inputStream.use { inp -> copyWithProgress(inp, out) }
                 }
             }
             viewModel.recordDownload(fileName, streamUrl)

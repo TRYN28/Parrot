@@ -95,6 +95,8 @@ data class BrowserUiState(
     val ytAudioOptions: List<Pair<String, String>> = emptyList(),
     val ytVideoOptions: List<Pair<String, String>> = emptyList(),
     val ytDownloadError: String? = null,
+    val activeDownload: ActiveDownloadState? = null,
+    val activeDownloadPopupVisible: Boolean = false,
     val rewardsAutoEnabled: Boolean = false,
     val rewardsDailyNotifEnabled: Boolean = true,
     val rewardsMobileSearches: Int = 20,
@@ -1507,19 +1509,54 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(ytDownloadSheetVisible = false) }
     }
 
+    fun dismissActiveDownloadPopup() {
+        _uiState.update { it.copy(activeDownloadPopupVisible = false) }
+    }
+
     fun startYouTubeMediaDownload(optionId: String) {
         val url = _uiState.value.ytDownloadUrl
-        _uiState.update { it.copy(ytDownloadSheetVisible = false, statusMessage = "Iniciando descarga ($optionId)...") }
+        val rawTitle = _uiState.value.ytDownloadTitle.ifBlank { _uiState.value.activeTab.title }.replace(" - YouTube", "").trim().ifBlank { "Multimedia" }
+        val ext = when (optionId) {
+            "audio_min", "audio_320" -> "mp3"
+            "audio_128" -> "m4a"
+            "audio_opus" -> "opus"
+            "audio_flac" -> "flac"
+            "audio_wav" -> "wav"
+            else -> "mp4"
+        }
+        val displayName = "$rawTitle.$ext"
+        _uiState.update {
+            it.copy(
+                ytDownloadSheetVisible = false,
+                activeDownload = ActiveDownloadState(displayName, 1, "Iniciando descarga..."),
+                activeDownloadPopupVisible = true
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val bridge = ParrotExtBridge(getApplication(), this@BrowserViewModel)
-            val raw = bridge.downloadYouTubeMedia(url, optionId, "none")
+            val raw = bridge.downloadYouTubeMedia(url, optionId, "none") { pct, detail ->
+                _uiState.update { st ->
+                    st.copy(activeDownload = ActiveDownloadState(displayName, pct.coerceIn(0, 100), detail))
+                }
+            }
             val json = runCatching { JSONObject(raw) }.getOrNull()
-            val msg = if (json?.optBoolean("ok", false) == true) {
-                "Descargando en ${json.optString("file", "Descargas/AdDock")}"
+            val ok = json?.optBoolean("ok", false) == true
+            val msg = if (ok) {
+                "Descargado en ${json?.optString("file", "Descargas/AdDock")}"
             } else {
                 json?.optString("error") ?: "Error al iniciar la descarga."
             }
-            _uiState.update { it.copy(statusMessage = msg) }
+            _uiState.update {
+                it.copy(
+                    statusMessage = msg,
+                    activeDownload = if (ok) ActiveDownloadState(displayName, 100, "Completado") else null,
+                    activeDownloadPopupVisible = ok
+                )
+            }
+            if (ok) {
+                kotlinx.coroutines.delay(12_000L)
+                _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+            }
         }
     }
 

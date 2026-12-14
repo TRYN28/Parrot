@@ -101,6 +101,12 @@ data class DownloadEntry(
     val removed: Boolean = false
 )
 
+data class ActiveDownloadState(
+    val fileName: String,
+    val pct: Int,
+    val detail: String
+)
+
 data class ReaderArticle(
     val title: String,
     val content: String,
