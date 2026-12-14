@@ -418,6 +418,36 @@ private fun injectBackgroundMediaSpoof(webView: WebView?) {
             if (titleEl && window.MutationObserver) {
               new MutationObserver(emitTitle).observe(titleEl, { childList: true, characterData: true, subtree: true });
             }
+            if (!window.__parrotYtCapHooked) {
+              window.__parrotYtCapHooked = true;
+              var capA = '', capV = '', capH = '';
+              var capUrl = function(u) {
+                try {
+                  if (!u || typeof u !== 'string' || u.indexOf('googlevideo.com/videoplayback') < 0) return;
+                  if (location.href !== capH) { capH = location.href; capA = ''; capV = ''; }
+                  var cu = u.replace(/&range=[^&]+/g, '').replace(/\?range=[^&]+&?/, '?');
+                  var ch = false;
+                  if ((cu.indexOf('mime=audio') >= 0 || cu.indexOf('mime%3Daudio') >= 0) && cu !== capA) { capA = cu; ch = true; }
+                  else if ((cu.indexOf('mime=video') >= 0 || cu.indexOf('mime%3Dvideo') >= 0) && cu !== capV) { capV = cu; ch = true; }
+                  if (ch && window.ParrotExtBridge && typeof window.ParrotExtBridge.onYouTubeStreamsCaptured === 'function') {
+                    window.ParrotExtBridge.onYouTubeStreamsCaptured(location.href, document.title || 'YouTube', capA, capV);
+                  }
+                } catch(_){}
+              };
+              if (window.fetch) {
+                var of = window.fetch;
+                window.fetch = function(inp) {
+                  var u = typeof inp === 'string' ? inp : (inp && inp.url ? inp.url : '');
+                  capUrl(u);
+                  return of.apply(this, arguments);
+                };
+              }
+              var ox = XMLHttpRequest.prototype.open;
+              XMLHttpRequest.prototype.open = function(m, u) {
+                capUrl(u);
+                return ox.apply(this, arguments);
+              };
+            }
           }
         })();
     """.trimIndent()
