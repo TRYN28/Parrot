@@ -1,13 +1,17 @@
 package com.parrot.browser
 
-import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
@@ -277,7 +281,13 @@ class ParrotExtBridge(
                 "1.60.19",
                 "28",
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            ) to true
+            ) to true,
+            InnertubeClient(
+                "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                "2.0",
+                "85",
+                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36"
+            ) to false
         )
         for ((c, sendCookies) in clients) {
             val result = runCatching {
@@ -502,19 +512,46 @@ class ParrotExtBridge(
 
             val streamUrl = chosen.getString("url")
             val fileName = "${safeTitle}_${optionId}.$ext"
-            val req = DownloadManager.Request(Uri.parse(streamUrl)).apply {
-                setTitle(rawTitle)
-                setDescription("AdDock ($optionId)")
-                setMimeType(mime)
-                addRequestHeader(
-                    "User-Agent",
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                )
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "AdDock/$fileName")
+            val ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 60000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", ua)
+                setRequestProperty("Origin", "https://www.youtube.com")
+                setRequestProperty("Referer", "https://www.youtube.com/")
             }
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(req)
+            if (conn.responseCode !in 200..299) {
+                error("YouTube rechazó la descarga (HTTP ${conn.responseCode})")
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/AdDock")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("No se pudo crear el archivo en Descargas/AdDock")
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    conn.inputStream.use { inp -> inp.copyTo(out, 16384) }
+                } ?: error("No se pudo escribir el archivo")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(itemUri, values, null, null)
+            } else {
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "AdDock"
+                )
+                dir.mkdirs()
+                val outFile = File(dir, fileName)
+                FileOutputStream(outFile).use { out ->
+                    conn.inputStream.use { inp -> inp.copyTo(out, 16384) }
+                }
+            }
             viewModel.recordDownload(fileName, streamUrl)
 
             JSONObject()

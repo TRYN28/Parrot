@@ -67,7 +67,7 @@ data class BrowserUiState(
     val findTotalMatches: Int = 0,
     val readerArticle: ReaderArticle? = null,
     val tabs: List<BrowserTab> = listOf(
-        BrowserTab(id = "tab-1", title = "Google", url = "https://www.google.com")
+        BrowserTab(id = "tab-1", title = "Inicio", url = "parrot://newtab")
     ),
     val closedTabs: List<BrowserTab> = emptyList(),
     val activeTabId: String = "tab-1",
@@ -87,6 +87,7 @@ data class BrowserUiState(
     val isDefaultBrowser: Boolean = false,
     val defaultBrowserPromptDismissed: Boolean = false,
     val showDefaultExtIcon: Boolean = true,
+    val homeStyle: String = "chrome",
     val ytDownloadSheetVisible: Boolean = false,
     val ytDownloadLoading: Boolean = false,
     val ytDownloadTitle: String = "",
@@ -142,7 +143,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 defaultBrowserPromptDismissed = prefs.getBoolean("default_browser_prompt_dismissed", false),
-                showDefaultExtIcon = prefs.getBoolean("show_default_ext_toolbar_icon", true)
+                showDefaultExtIcon = prefs.getBoolean("show_default_ext_toolbar_icon", true),
+                homeStyle = prefs.getString("home_style", "chrome") ?: "chrome"
             )
         }
         checkForUpdates(manual = false)
@@ -555,6 +557,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString("theme_mode", mode.name).apply()
         _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setHomeStyle(style: String) {
+        prefs.edit().putString("home_style", style).apply()
+        _uiState.update { it.copy(homeStyle = style) }
     }
 
     fun toggleQuickTheme() {
@@ -1594,7 +1601,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun newTab(url: String? = null, isIncognito: Boolean = false) {
         captureTabPreview(_uiState.value.activeTabId)
-        val targetUrl = url ?: _uiState.value.searchEngine.homeUrl
+        val targetUrl = url ?: "parrot://newtab"
         val id = "tab-${UUID.randomUUID().toString().take(8)}"
         val tab = BrowserTab(
             id = id,

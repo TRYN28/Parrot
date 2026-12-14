@@ -712,15 +712,19 @@ fun ParrotBrowserScreen(
                     }
                 }
         ) {
-            key(activeTab.id) {
-                ParrotWebViewHost(
-                    modifier = Modifier.fillMaxSize(),
-                    tab = activeTab,
-                    state = state,
-                    viewModel = viewModel,
-                    onEnterFullscreen = onEnterFullscreen,
-                    onExitFullscreen = onExitFullscreen
-                )
+            if (activeTab.url == "parrot://newtab") {
+                ParrotAndroidHomeScreen(state = state, viewModel = viewModel)
+            } else {
+                key(activeTab.id) {
+                    ParrotWebViewHost(
+                        modifier = Modifier.fillMaxSize(),
+                        tab = activeTab,
+                        state = state,
+                        viewModel = viewModel,
+                        onEnterFullscreen = onEnterFullscreen,
+                        onExitFullscreen = onExitFullscreen
+                    )
+                }
             }
 
             if (!state.isInPipMode && state.activeOverlay == BrowserOverlay.NONE) {
@@ -1051,8 +1055,66 @@ private fun ChromeOverflowMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        modifier = Modifier.width(276.dp)
+        modifier = Modifier.width(if (state.homeStyle == "edge") 304.dp else 276.dp)
     ) {
+        if (state.homeStyle == "edge") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val tiles = listOf(
+                    Triple(VectorIcons.PlusIcon, "Nueva") { viewModel.newTab() },
+                    Triple(VectorIcons.LockShield, "Privada") { viewModel.newTab(isIncognito = true) },
+                    Triple(VectorIcons.BookmarkStar, "Favoritos") { viewModel.setOverlay(BrowserOverlay.LIBRARY) },
+                    Triple(VectorIcons.HistoryClock, "Historial") { viewModel.setOverlay(BrowserOverlay.LIBRARY) },
+                    Triple(VectorIcons.DownloadArrow, "Descargas") { viewModel.setOverlay(BrowserOverlay.DOWNLOADS) },
+                    Triple(VectorIcons.PuzzleExtension, "Extensiones") { viewModel.setOverlay(BrowserOverlay.EXTENSIONS) },
+                    Triple(VectorIcons.UserAccount, "Claves") { viewModel.setOverlay(BrowserOverlay.PASSWORDS) },
+                    Triple(VectorIcons.PipWindow, "Mini") { onRequestPip() },
+                    Triple(VectorIcons.SearchLens, "Buscar") { viewModel.toggleFindBar() },
+                    Triple(VectorIcons.DesktopMonitor, "PC") { viewModel.toggleDesktopForActiveTab() },
+                    Triple(VectorIcons.ShareIcon, "Compartir") { onSharePage() },
+                    Triple(VectorIcons.SettingsSliders, "Ajustes") { viewModel.setOverlay(BrowserOverlay.SETTINGS) }
+                )
+                tiles.chunked(4).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowItems.forEach { (ico, lbl, act) ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { onDismiss(); act() }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = ico,
+                                    contentDescription = lbl,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = lbl,
+                                    color = colors.textPrimary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            return@DropdownMenu
+        }
+
         // Chrome's signature top 5-icon action row (spacious phone touch targets)
         Row(
             modifier = Modifier
@@ -1171,6 +1233,162 @@ private fun ChromeOverflowMenu(
             label = "Configuración",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.SETTINGS) }
         )
+    }
+}
+
+@Composable
+private fun ParrotAndroidHomeScreen(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel
+) {
+    val colors = LocalParrotColors.current
+    var query by remember { mutableStateOf("") }
+    val isEdge = state.homeStyle == "edge"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (isEdge) Arrangement.Top else Arrangement.Center
+    ) {
+        if (isEdge) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_parrot),
+                        contentDescription = "Parrot",
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = "Parrot · Inicio",
+                        color = colors.textPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.primarySoft)
+                        .clickable { viewModel.navigateActiveTab("https://rewards.bing.com") }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Rewards", color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        } else {
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_parrot),
+                contentDescription = "Parrot",
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Parrot",
+                color = colors.textPrimary,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(colors.surface)
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = VectorIcons.SearchLens,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
+                cursorBrush = SolidColor(colors.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        if (query.isNotBlank()) viewModel.navigateActiveTab(query)
+                    }
+                ),
+                decorationBox = { inner ->
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Buscar en ${state.searchEngine.label} o escribir URL",
+                            color = colors.textSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    inner()
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        state.bookmarks.take(8).chunked(4).forEach { rowBms ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowBms.forEach { bm ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isEdge) colors.surface else Color.Transparent)
+                            .clickable { viewModel.navigateActiveTab(bm.url) }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(if (isEdge) 12.dp else 22.dp))
+                                .background(colors.surfaceMuted),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = bm.title.take(1).uppercase(),
+                                color = colors.primary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = bm.title,
+                            color = colors.textPrimary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2454,6 +2672,36 @@ private fun SettingsOverlay(
                                     checked = state.showDefaultExtIcon,
                                     onCheckedChange = viewModel::setShowDefaultExtIcon
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text("Diseño de pantalla principal y menú", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                listOf("chrome" to "Estilo Google Chrome", "edge" to "Estilo Microsoft Edge").forEach { (key, label) ->
+                                    val selected = state.homeStyle == key
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) colors.primarySoft else colors.surfaceMuted)
+                                            .clickable { viewModel.setHomeStyle(key) }
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) colors.primary else colors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = VectorIcons.CheckMark,
+                                                contentDescription = null,
+                                                tint = colors.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
