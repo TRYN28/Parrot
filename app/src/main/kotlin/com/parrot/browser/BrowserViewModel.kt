@@ -116,7 +116,17 @@ data class BrowserUiState(
     val isReadingAloud: Boolean = false,
     val siteInfoSheetVisible: Boolean = false,
     val qrDialogUrl: String? = null,
-    val qrBitmap: ImageBitmap? = null
+    val qrBitmap: ImageBitmap? = null,
+    val remoteControlEnabled: Boolean = false,
+    val remoteAccount: String = "",
+    val remoteDevices: List<RemoteDesktopDevice> = emptyList(),
+    val remoteScanning: Boolean = false,
+    val connectedRemoteDevice: RemoteDesktopDevice? = null,
+    val remotePin: String = "",
+    val remotePinPromptDevice: RemoteDesktopDevice? = null,
+    val remoteStatus: RemotePlayerStatus = RemotePlayerStatus(),
+    val remoteThumbBitmap: ImageBitmap? = null,
+    val remoteSearching: Boolean = false
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -156,6 +166,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var rewardsJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var remotePollJob: Job? = null
+    private var lastRemoteThumbUrl: String = ""
 
     init {
         installBundledAdDockIfNeeded(application)
@@ -174,6 +186,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 collections = loadCollections(),
                 profiles = loadProfiles(),
                 activeProfileId = prefs.getString("active_profile_id", "default") ?: "default",
+                remoteControlEnabled = prefs.getBoolean("remote_control_enabled", false),
+                remoteAccount = prefs.getString("remote_account", "") ?: "",
                 tabs = if (restoredTabs.isNotEmpty()) restoredTabs else it.tabs,
                 activeTabId = if (restoredTabs.isNotEmpty()) restoredTabs.first().id else it.activeTabId
             )
@@ -2459,6 +2473,191 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         super.onCleared()
         saveSessionTabs()
+        remotePollJob?.cancel()
         runCatching { tts?.stop(); tts?.shutdown() }
+    }
+
+    // ==================== PARROT REMOTE CONTROL (Android -> Desktop) ====================
+    fun setRemoteControlEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("remote_control_enabled", enabled).apply()
+        _uiState.update { it.copy(remoteControlEnabled = enabled) }
+        if (enabled) {
+            scanRemoteDesktopDevices()
+        } else {
+            disconnectRemoteDevice()
+        }
+    }
+
+    fun setRemoteAccount(account: String) {
+        val clean = account.trim()
+        prefs.edit().putString("remote_account", clean).apply()
+        _uiState.update { it.copy(remoteAccount = clean, statusMessage = "Cuenta de Control Remoto guardada.") }
+    }
+
+    fun scanRemoteDesktopDevices() {
+        _uiState.update { it.copy(remoteScanning = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = ParrotRemoteClient.discoverDesktopDevices(2200)
+            val myAcc = _uiState.value.remoteAccount.trim().lowercase()
+            val sorted = found.sortedByDescending { dev ->
+                myAcc.isNotEmpty() && dev.account.trim().lowercase() == myAcc
+            }
+            _uiState.update {
+                it.copy(
+                    remoteDevices = sorted,
+                    remoteScanning = false,
+                    statusMessage = if (sorted.isEmpty()) "No se encontraron PCs Parrot en tu red Wi-Fi." else null
+                )
+            }
+        }
+    }
+
+    fun connectRemoteManualIp(ip: String, pin: String = "") {
+        val cleanIp = ip.trim()
+        if (cleanIp.isEmpty()) return
+        _uiState.update { it.copy(remoteScanning = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dev = ParrotRemoteClient.probeManualHost(cleanIp)
+            _uiState.update { it.copy(remoteScanning = false) }
+            if (dev != null) {
+                connectRemoteDevice(dev, pin)
+            } else {
+                _uiState.update { it.copy(statusMessage = "No se encontró Parrot Desktop en $cleanIp") }
+            }
+        }
+    }
+
+    fun dismissRemotePinPrompt() {
+        _uiState.update { it.copy(remotePinPromptDevice = null) }
+    }
+
+    fun connectRemoteDevice(device: RemoteDesktopDevice, pin: String = "") {
+        val acc = _uiState.value.remoteAccount
+        viewModelScope.launch(Dispatchers.IO) {
+            val st = ParrotRemoteClient.fetchStatus(device, acc, pin)
+            if (st.ok) {
+                _uiState.update {
+                    it.copy(
+                        connectedRemoteDevice = device,
+                        remotePin = pin,
+                        remotePinPromptDevice = null,
+                        remoteStatus = st,
+                        activeOverlay = BrowserOverlay.REMOTE,
+                        statusMessage = "Conectado a ${device.deviceName}"
+                    )
+                }
+                refreshRemoteThumbnailIfNeeded(st.thumbnail)
+                startRemotePolling()
+            } else if (st.requiresPin) {
+                _uiState.update {
+                    it.copy(
+                        remotePinPromptDevice = device,
+                        statusMessage = st.error ?: "Ingresa el PIN de ${device.deviceName}"
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(statusMessage = st.error ?: "No se pudo conectar con ${device.deviceName}") }
+            }
+        }
+    }
+
+    fun disconnectRemoteDevice() {
+        remotePollJob?.cancel()
+        remotePollJob = null
+        lastRemoteThumbUrl = ""
+        _uiState.update {
+            it.copy(
+                connectedRemoteDevice = null,
+                remotePin = "",
+                remoteStatus = RemotePlayerStatus(),
+                remoteThumbBitmap = null
+            )
+        }
+    }
+
+    private fun startRemotePolling() {
+        remotePollJob?.cancel()
+        remotePollJob = viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                val cur = _uiState.value
+                val dev = cur.connectedRemoteDevice ?: break
+                if (cur.activeOverlay == BrowserOverlay.REMOTE) {
+                    val st = ParrotRemoteClient.fetchStatus(dev, cur.remoteAccount, cur.remotePin)
+                    if (st.ok) {
+                        val mergedResults = if (st.searchResults.isNotEmpty()) st.searchResults else cur.remoteStatus.searchResults
+                        _uiState.update { it.copy(remoteStatus = st.copy(searchResults = mergedResults)) }
+                        refreshRemoteThumbnailIfNeeded(st.thumbnail)
+                    }
+                }
+                delay(1200L)
+            }
+        }
+    }
+
+    private fun refreshRemoteThumbnailIfNeeded(url: String) {
+        if (url.isBlank() || url == lastRemoteThumbUrl) return
+        lastRemoteThumbUrl = url
+        viewModelScope.launch(Dispatchers.IO) {
+            val bmp = ParrotRemoteClient.downloadThumbnail(url)
+            if (bmp != null) {
+                _uiState.update { it.copy(remoteThumbBitmap = bmp.asImageBitmap()) }
+            }
+        }
+    }
+
+    fun sendRemoteCommand(action: String, extras: Map<String, Any> = emptyMap()) {
+        val cur = _uiState.value
+        val dev = cur.connectedRemoteDevice ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                put("action", action)
+                extras.forEach { (k, v) -> put(k, v) }
+            }
+            ParrotRemoteClient.sendCommand(dev, cur.remoteAccount, cur.remotePin, payload)
+            delay(250L)
+            val st = ParrotRemoteClient.fetchStatus(dev, cur.remoteAccount, cur.remotePin)
+            if (st.ok) {
+                val mergedResults = if (st.searchResults.isNotEmpty()) st.searchResults else _uiState.value.remoteStatus.searchResults
+                _uiState.update { it.copy(remoteStatus = st.copy(searchResults = mergedResults)) }
+                refreshRemoteThumbnailIfNeeded(st.thumbnail)
+            }
+        }
+    }
+
+    fun searchRemoteMusic(query: String) {
+        val q = query.trim()
+        val cur = _uiState.value
+        val dev = cur.connectedRemoteDevice ?: return
+        if (q.isEmpty()) return
+        _uiState.update { it.copy(remoteSearching = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val resp = ParrotRemoteClient.sendCommand(
+                dev,
+                cur.remoteAccount,
+                cur.remotePin,
+                JSONObject().apply {
+                    put("action", "search")
+                    put("query", q)
+                }
+            )
+            val arr = resp?.optJSONArray("results") ?: JSONArray()
+            val results = (0 until arr.length()).map { i ->
+                val r = arr.getJSONObject(i)
+                RemoteSearchResult(
+                    videoId = r.optString("video_id"),
+                    title = r.optString("title"),
+                    channel = r.optString("channel"),
+                    duration = r.optString("duration"),
+                    thumbnail = r.optString("thumbnail"),
+                    url = r.optString("url")
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    remoteSearching = false,
+                    remoteStatus = it.remoteStatus.copy(searchResults = results)
+                )
+            }
+        }
     }
 }

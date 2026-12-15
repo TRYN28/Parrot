@@ -61,6 +61,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -874,6 +875,11 @@ fun ParrotBrowserScreen(
                     viewModel = viewModel,
                     onBack = { viewModel.setOverlay(BrowserOverlay.NONE) }
                 )
+                BrowserOverlay.REMOTE -> RemoteControlOverlay(
+                    state = state,
+                    viewModel = viewModel,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) }
+                )
                 BrowserOverlay.PASSWORDS -> PasswordsOverlay(
                     state = state,
                     viewModel = viewModel,
@@ -1334,6 +1340,74 @@ fun ParrotBrowserScreen(
                 }
             }
 
+            // Remote Control PIN Prompt Modal (multi-user protection)
+            val pinDev = state.remotePinPromptDevice
+            if (pinDev != null) {
+                var pinDraft by remember(pinDev.deviceId) { mutableStateOf("") }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { viewModel.dismissRemotePinPrompt() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(colors.surface)
+                            .clickable(enabled = false) {}
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Conectar a ${pinDev.deviceName}", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (pinDev.account.isNotBlank()) "Este PC está vinculado a ${pinDev.account}. Ingresa su PIN de 4 dígitos o usa la misma cuenta." else "Ingresa el PIN de 4 dígitos mostrado en Configuración de este PC.",
+                            color = colors.textSecondary,
+                            fontSize = 12.5.sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surfaceMuted)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            BasicTextField(
+                                value = pinDraft,
+                                onValueChange = { if (it.length <= 6) pinDraft = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                                cursorBrush = SolidColor(colors.primary),
+                                decorationBox = { inner ->
+                                    if (pinDraft.isEmpty()) Text("PIN de 4 dígitos", color = colors.textSecondary, fontSize = 14.sp)
+                                    inner()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Cancelar",
+                                icon = VectorIcons.CloseIcon,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { viewModel.dismissRemotePinPrompt() }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Conectar",
+                                icon = VectorIcons.CheckMark,
+                                bg = colors.primary,
+                                fg = colors.onPrimary,
+                                onClick = { viewModel.connectRemoteDevice(pinDev, pinDraft) }
+                            )
+                        }
+                    }
+                }
+            }
+
             // QR Code Share Modal Dialog
             val qrUrl = state.qrDialogUrl
             if (qrUrl != null) {
@@ -1565,6 +1639,21 @@ private fun ChromeOverflowMenu(
             label = "Lista de lectura y Colecciones",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.COLLECTIONS) }
         )
+        if (state.remoteControlEnabled) {
+            ChromeMenuItem(
+                icon = VectorIcons.DesktopMonitor,
+                label = if (state.connectedRemoteDevice != null) "Control Remoto (${state.connectedRemoteDevice.deviceName})" else "Control Remoto (PC)",
+                onClick = {
+                    onDismiss()
+                    if (state.connectedRemoteDevice != null) {
+                        viewModel.setOverlay(BrowserOverlay.REMOTE)
+                    } else {
+                        viewModel.scanRemoteDesktopDevices()
+                        viewModel.setOverlay(BrowserOverlay.REMOTE)
+                    }
+                }
+            )
+        }
         ChromeMenuItem(
             icon = VectorIcons.UserAccount,
             label = "Gestor de contraseñas",
@@ -3233,6 +3322,7 @@ private fun SmallSquareIcon(
 private enum class SettingsSection(val title: String) {
     HUB("Configuración"),
     ACCOUNTS("Cuentas y contraseñas"),
+    REMOTE("Control Remoto (PC)"),
     SEARCH("Buscador y compatibilidad"),
     REWARDS("Microsoft Rewards"),
     APPEARANCE("Apariencia y tema"),
@@ -3359,6 +3449,17 @@ private fun SettingsOverlay(
                                 title = "Privacidad y seguridad",
                                 subtitle = "Cookies, Do Not Track, respaldo y limpiar datos",
                                 onClick = { section = SettingsSection.PRIVACY }
+                            )
+                        }
+                        item {
+                            SettingsHubRow(
+                                icon = VectorIcons.DesktopMonitor,
+                                title = "Control Remoto (PC)",
+                                subtitle = if (state.connectedRemoteDevice != null) "Conectado a ${state.connectedRemoteDevice.deviceName}" else if (state.remoteControlEnabled) "Activado · Toca para buscar tu PC" else "Controla la música de Parrot Desktop desde aquí",
+                                onClick = {
+                                    section = SettingsSection.REMOTE
+                                    if (state.remoteControlEnabled) viewModel.scanRemoteDesktopDevices()
+                                }
                             )
                         }
                         item {
@@ -3503,6 +3604,158 @@ private fun SettingsOverlay(
                                         viewModel.setStartupMode(if (enabled) "continue" else "new_tab")
                                     }
                                 )
+                            }
+                        }
+                    }
+
+                    SettingsSection.REMOTE -> {
+                        item {
+                            var accDraft by remember(state.remoteAccount) { mutableStateOf(state.remoteAccount) }
+                            var manualIp by remember { mutableStateOf("") }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Control Remoto de Parrot Desktop", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Controla la música, búsquedas y reproducción de tu laptop en la misma red Wi-Fi. Cada usuario enlaza su propia cuenta para evitar cruces.",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                                ToggleRow(
+                                    title = "Activar Control Remoto",
+                                    checked = state.remoteControlEnabled,
+                                    onCheckedChange = viewModel::setRemoteControlEnabled
+                                )
+                                if (state.remoteControlEnabled) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colors.surfaceMuted)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            BasicTextField(
+                                                value = accDraft,
+                                                onValueChange = { accDraft = it },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                                                cursorBrush = SolidColor(colors.primary),
+                                                decorationBox = { inner ->
+                                                    if (accDraft.isEmpty()) Text("Tu cuenta (ej. pepito@gmail.com)", color = colors.textSecondary, fontSize = 13.sp)
+                                                    inner()
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        FlatButton(
+                                            text = "Guardar",
+                                            icon = VectorIcons.CheckMark,
+                                            bg = colors.primary,
+                                            fg = colors.onPrimary,
+                                            onClick = { viewModel.setRemoteAccount(accDraft) }
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        FlatButton(
+                                            modifier = Modifier.weight(1f),
+                                            text = if (state.remoteScanning) "Buscando PCs..." else "Buscar PCs en red",
+                                            icon = VectorIcons.ReloadIcon,
+                                            bg = colors.primarySoft,
+                                            fg = colors.primary,
+                                            onClick = { viewModel.scanRemoteDesktopDevices() }
+                                        )
+                                        if (state.connectedRemoteDevice != null) {
+                                            FlatButton(
+                                                text = "Abrir control",
+                                                icon = VectorIcons.DesktopMonitor,
+                                                bg = colors.primary,
+                                                fg = colors.onPrimary,
+                                                onClick = { viewModel.setOverlay(BrowserOverlay.REMOTE) }
+                                            )
+                                        }
+                                    }
+                                    val myAcc = state.remoteAccount.trim().lowercase()
+                                    if (state.remoteDevices.isEmpty()) {
+                                        Text(
+                                            "No se detectaron PCs todavía. Abre Parrot Desktop en tu computadora en la misma red Wi-Fi.",
+                                            color = colors.textSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    } else {
+                                        state.remoteDevices.forEach { dev ->
+                                            val isMine = myAcc.isNotEmpty() && dev.account.trim().lowercase() == myAcc
+                                            val isConnected = state.connectedRemoteDevice?.deviceId == dev.deviceId
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(if (isMine || isConnected) colors.primarySoft else colors.surfaceMuted)
+                                                    .padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(VectorIcons.DesktopMonitor, null, tint = if (isMine || isConnected) colors.primary else colors.textSecondary, modifier = Modifier.size(22.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(dev.deviceName, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        text = when {
+                                                            isConnected -> "Conectado · ${dev.ip}"
+                                                            isMine -> "Tu cuenta (${dev.account}) · Enlace automático"
+                                                            dev.account.isNotBlank() -> "Cuenta: ${dev.account} · Requiere PIN"
+                                                            else -> "${dev.ip} · Requiere PIN"
+                                                        },
+                                                        color = if (isMine || isConnected) colors.primary else colors.textSecondary,
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                FlatButton(
+                                                    text = if (isConnected) "Abrir" else "Conectar",
+                                                    icon = VectorIcons.CheckMark,
+                                                    bg = if (isMine || isConnected) colors.primary else colors.surface,
+                                                    fg = if (isMine || isConnected) colors.onPrimary else colors.textPrimary,
+                                                    onClick = { viewModel.connectRemoteDevice(dev) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colors.surfaceMuted)
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            BasicTextField(
+                                                value = manualIp,
+                                                onValueChange = { manualIp = it },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                                                cursorBrush = SolidColor(colors.primary),
+                                                decorationBox = { inner ->
+                                                    if (manualIp.isEmpty()) Text("Conectar por IP manual (ej. 192.168.1.15)", color = colors.textSecondary, fontSize = 12.sp)
+                                                    inner()
+                                                },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        FlatButton(
+                                            text = "Ir",
+                                            icon = VectorIcons.ForwardArrow,
+                                            bg = colors.surfaceMuted,
+                                            fg = colors.textPrimary,
+                                            onClick = { viewModel.connectRemoteManualIp(manualIp) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -4284,5 +4537,371 @@ private fun FlatButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+
+private fun formatRemoteTime(sec: Double): String {
+    val total = sec.toInt().coerceAtLeast(0)
+    val mins = total / 60
+    val rem = total % 60
+    return "%d:%02d".format(mins, rem)
+}
+
+@Composable
+private fun RemoteControlOverlay(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    val dev = state.connectedRemoteDevice
+    val st = state.remoteStatus
+    var searchQuery by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        ChromeSubScreenHeader(
+            title = dev?.deviceName ?: "Control Remoto (PC)",
+            onBack = onBack
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
+        ) {
+            if (dev == null) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(colors.surface)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Conecta con tu Parrot Desktop", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Asegúrate de tener Parrot Desktop abierto en la misma red Wi-Fi.", color = colors.textSecondary, fontSize = 12.5.sp)
+                        FlatButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            text = if (state.remoteScanning) "Buscando PCs..." else "Buscar PCs en red Wi-Fi",
+                            icon = VectorIcons.ReloadIcon,
+                            bg = colors.primary,
+                            fg = colors.onPrimary,
+                            onClick = { viewModel.scanRemoteDesktopDevices() }
+                        )
+                        val myAcc = state.remoteAccount.trim().lowercase()
+                        state.remoteDevices.forEach { d ->
+                            val isMine = myAcc.isNotEmpty() && d.account.trim().lowercase() == myAcc
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isMine) colors.primarySoft else colors.surfaceMuted)
+                                    .clickable { viewModel.connectRemoteDevice(d) }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(VectorIcons.DesktopMonitor, null, tint = if (isMine) colors.primary else colors.textSecondary, modifier = Modifier.size(22.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(d.deviceName, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (isMine) "Tu cuenta · Conectar directo" else if (d.account.isNotBlank()) "Cuenta: ${d.account} · Requiere PIN" else d.ip,
+                                        color = if (isMine) colors.primary else colors.textSecondary,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Text("Conectar", color = colors.primary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 1. Music Search Bar (controls Desktop YouTube search & returns live results)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.surface)
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(VectorIcons.SearchLens, null, tint = colors.textSecondary, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
+                                cursorBrush = SolidColor(colors.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    if (searchQuery.isNotBlank()) viewModel.searchRemoteMusic(searchQuery)
+                                }),
+                                decorationBox = { inner ->
+                                    if (searchQuery.isEmpty()) Text("Buscar música o video en tu PC...", color = colors.textSecondary, fontSize = 13.5.sp)
+                                    inner()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        FlatButton(
+                            text = if (state.remoteSearching) "..." else "Buscar",
+                            icon = VectorIcons.SearchLens,
+                            bg = colors.primary,
+                            fg = colors.onPrimary,
+                            onClick = { if (searchQuery.isNotBlank()) viewModel.searchRemoteMusic(searchQuery) }
+                        )
+                    }
+                }
+
+                // 2. Audio-Only Player Card (NO video stream — thumbnail, title, duration, transport & nav)
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.surface)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val thumb = state.remoteThumbBitmap
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb,
+                                        contentDescription = "Miniatura",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_launcher_parrot),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = st.title.ifBlank { st.tabTitle.ifBlank { "Sin reproducción activa" } },
+                                    color = colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = st.artist.ifBlank { dev.deviceName },
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (st.isPlaying) "Reproduciendo en ${dev.deviceName}" else "En pausa · ${dev.deviceName}",
+                                    color = colors.primary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        // Duration & Interactive Seek Bar
+                        val safeDuration = st.duration.takeIf { it > 0.5 } ?: 1.0
+                        val safePos = st.currentTime.coerceIn(0.0, safeDuration)
+                        Column {
+                            Slider(
+                                value = safePos.toFloat(),
+                                onValueChange = { newPos ->
+                                    viewModel.sendRemoteCommand("seek_to", mapOf("time" to newPos.toDouble()))
+                                },
+                                valueRange = 0f..safeDuration.toFloat(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(formatRemoteTime(st.currentTime), color = colors.textSecondary, fontSize = 11.5.sp)
+                                Text(formatRemoteTime(st.duration), color = colors.textSecondary, fontSize = 11.5.sp)
+                            }
+                        }
+
+                        // Primary Transport Controls: Prev | -10s | Play/Pause | +10s | Next
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Ant.",
+                                icon = VectorIcons.BackArrow,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { viewModel.sendRemoteCommand("prev") }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "-10s",
+                                icon = VectorIcons.BackArrow,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { viewModel.sendRemoteCommand("seek_rel", mapOf("delta" to -10.0)) }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1.35f),
+                                text = if (st.isPlaying) "Pausa" else "Play",
+                                icon = VectorIcons.Headphones,
+                                bg = colors.primary,
+                                fg = colors.onPrimary,
+                                onClick = { viewModel.sendRemoteCommand("play_pause") }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "+10s",
+                                icon = VectorIcons.ForwardArrow,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { viewModel.sendRemoteCommand("seek_rel", mapOf("delta" to 10.0)) }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Sig.",
+                                icon = VectorIcons.ForwardArrow,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { viewModel.sendRemoteCommand("next") }
+                            )
+                        }
+
+                        // Navigation Controls: Retroceder (Back) | Enter | Silenciar | Desconectar
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Atrás",
+                                icon = VectorIcons.BackArrow,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { viewModel.sendRemoteCommand("back") }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Enter",
+                                icon = VectorIcons.CheckMark,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = { viewModel.sendRemoteCommand("enter") }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = if (st.isMuted) "Sonido" else "Silenc.",
+                                icon = VectorIcons.Headphones,
+                                bg = if (st.isMuted) colors.dangerSoft else colors.surfaceMuted,
+                                fg = if (st.isMuted) colors.danger else colors.textPrimary,
+                                onClick = { viewModel.sendRemoteCommand("mute") }
+                            )
+                        }
+
+                        // Volume Slider + Disconnect
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Vol", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = st.volume.toFloat().coerceIn(0f, 1f),
+                                onValueChange = { v ->
+                                    viewModel.sendRemoteCommand("volume", mapOf("value" to v.toDouble()))
+                                },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FlatButton(
+                                text = "Cambiar PC",
+                                icon = VectorIcons.DesktopMonitor,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textSecondary,
+                                onClick = {
+                                    viewModel.disconnectRemoteDevice()
+                                    viewModel.scanRemoteDesktopDevices()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // 3. Search Results List (tap to play directly on Desktop)
+                if (st.searchResults.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Resultados de búsqueda (${st.searchResults.size})",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(st.searchResults, key = { it.videoId }) { res ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
+                                .clickable {
+                                    viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url))
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.primarySoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.Headphones, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(res.title, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = listOf(res.channel, res.duration).filter { it.isNotBlank() }.joinToString(" · "),
+                                    color = colors.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text("Reproducir", color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

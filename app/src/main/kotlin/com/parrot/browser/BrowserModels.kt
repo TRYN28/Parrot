@@ -39,6 +39,7 @@ enum class BrowserOverlay {
     EXTENSIONS,
     LIBRARY,
     COLLECTIONS,
+    REMOTE,
     PASSWORDS,
     DOWNLOADS,
     SETTINGS
