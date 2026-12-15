@@ -40,7 +40,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -108,6 +110,9 @@ import androidx.compose.ui.unit.sp
 import com.parrot.browser.BrowserOverlay
 import com.parrot.browser.BrowserUiState
 import com.parrot.browser.BrowserViewModel
+import com.parrot.browser.DownloadCategory
+import com.parrot.browser.DownloadEntry
+import com.parrot.browser.DownloadStatus
 import com.parrot.browser.ExtensionPopupWebView
 import com.parrot.browser.ParrotWebViewHost
 import com.parrot.browser.R
@@ -793,7 +798,9 @@ fun ParrotBrowserScreen(
                     state = state,
                     isStandaloneTab = true,
                     onBack = { viewModel.closeTab(activeTab.id) },
-                    onOpenUrl = viewModel::navigateActiveTab,
+                    onOpenFile = viewModel::openDownloadedFile,
+                    onShareFile = viewModel::shareDownloadedFile,
+                    onCancelDownload = viewModel::cancelDownload,
                     onClearDownloads = viewModel::clearDownloads,
                     onRemoveDownload = viewModel::removeDownload,
                     onOpenFolder = viewModel::openDownloadsFolder,
@@ -889,7 +896,9 @@ fun ParrotBrowserScreen(
                     state = state,
                     isStandaloneTab = false,
                     onBack = { viewModel.setOverlay(BrowserOverlay.NONE) },
-                    onOpenUrl = viewModel::navigateActiveTab,
+                    onOpenFile = viewModel::openDownloadedFile,
+                    onShareFile = viewModel::shareDownloadedFile,
+                    onCancelDownload = viewModel::cancelDownload,
                     onClearDownloads = viewModel::clearDownloads,
                     onRemoveDownload = viewModel::removeDownload,
                     onOpenFolder = viewModel::openDownloadsFolder,
@@ -1073,24 +1082,54 @@ fun ParrotBrowserScreen(
                     .padding(top = 10.dp, end = 12.dp, start = 12.dp)
             ) {
                 if (popupDl != null) {
+                    val dlVis = downloadFileVisual(popupDl.fileName, popupDl.mimeType, colors.primary)
+                    val dlBounce by pulseTransition.animateFloat(
+                        initialValue = -2.5f,
+                        targetValue = 2.5f,
+                        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+                        label = "dlEntryBounce"
+                    )
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = colors.surface,
-                        shadowElevation = 12.dp,
+                        shadowElevation = 14.dp,
                         modifier = Modifier
-                            .widthIn(min = 240.dp, max = 330.dp)
+                            .widthIn(min = 270.dp, max = 350.dp)
                             .clickable { viewModel.openDownloadsTab() }
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Descargando", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(if (popupDl.isCompleted) Color(0xFF288E56).copy(alpha = 0.18f) else colors.primarySoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (popupDl.isCompleted) VectorIcons.CheckMark else VectorIcons.DownloadArrow,
+                                            contentDescription = null,
+                                            tint = if (popupDl.isCompleted) Color(0xFF288E56) else colors.primary,
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .offset(y = if (popupDl.isCompleted) 0.dp else dlBounce.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (popupDl.isCompleted) "Descarga completada" else "Descargando (${popupDl.pct}%)",
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                                 SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary) {
                                     viewModel.dismissActiveDownloadPopup()
                                 }
@@ -1098,19 +1137,23 @@ fun ParrotBrowserScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(colors.surfaceMuted)
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(VectorIcons.DownloadArrow, null, tint = Color(0xFF288E56), modifier = Modifier.size(20.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                FileTypeBadgeIcon(
+                                    icon = dlVis.icon,
+                                    extLabel = dlVis.extBadge,
+                                    accent = dlVis.color
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(
                                         text = popupDl.fileName,
                                         color = colors.textPrimary,
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1118,25 +1161,73 @@ fun ParrotBrowserScreen(
                                         text = popupDl.detail,
                                         color = colors.textSecondary,
                                         fontSize = 11.sp,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp))
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(3.dp))
                                             .background(colors.surface)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth((popupDl.pct.coerceIn(2, 100) / 100f))
-                                                .height(4.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(Color(0xFF288E56))
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(if (popupDl.isCompleted) Color(0xFF288E56) else colors.primary)
                                         )
                                     }
                                 }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (popupDl.isCompleted) {
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Abrir archivo",
+                                        icon = VectorIcons.CheckMark,
+                                        bg = colors.primary,
+                                        fg = colors.onPrimary,
+                                        onClick = {
+                                            val entry = state.downloads.firstOrNull { it.id == popupDl.id }
+                                                ?: DownloadEntry(
+                                                    id = popupDl.id,
+                                                    fileName = popupDl.fileName,
+                                                    url = "",
+                                                    timestamp = System.currentTimeMillis(),
+                                                    localPath = popupDl.localPath,
+                                                    mimeType = popupDl.mimeType
+                                                )
+                                            viewModel.dismissActiveDownloadPopup()
+                                            viewModel.openDownloadedFile(entry)
+                                        }
+                                    )
+                                } else if (popupDl.id.isNotBlank()) {
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Cancelar",
+                                        icon = VectorIcons.CloseIcon,
+                                        bg = colors.dangerSoft,
+                                        fg = colors.danger,
+                                        onClick = { viewModel.cancelDownload(popupDl.id) }
+                                    )
+                                }
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Ver gestor",
+                                    icon = VectorIcons.DownloadArrow,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = {
+                                        viewModel.dismissActiveDownloadPopup()
+                                        viewModel.openDownloadsTab()
+                                    }
+                                )
                             }
                         }
                     }
@@ -1334,6 +1425,107 @@ fun ParrotBrowserScreen(
                                 bg = colors.primarySoft,
                                 fg = colors.primary,
                                 onClick = { viewModel.openQrForCurrentPage() }
+                            )
+                        }
+                        FlatButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            text = "Copiar enlace limpio (sin rastreadores)",
+                            icon = VectorIcons.BookmarkStar,
+                            bg = colors.surfaceMuted,
+                            fg = colors.textPrimary,
+                            onClick = {
+                                val clean = viewModel.cleanTrackingUrl(activeTab.url)
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("url", clean))
+                                viewModel.setSiteInfoSheetVisible(false)
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Chrome/Edge Long-Press Link & Image Context Sheet
+            val lpTarget = state.longPressTarget
+            if (lpTarget != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { viewModel.setLongPressTarget(null) },
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                            .background(colors.surface)
+                            .clickable(enabled = false) {}
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = if (lpTarget.isImage) "Opciones de imagen" else "Opciones de enlace",
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary) {
+                                viewModel.setLongPressTarget(null)
+                            }
+                        }
+                        Text(lpTarget.url, color = colors.textSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Nueva pestaña",
+                                icon = VectorIcons.PlusIcon,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = {
+                                    viewModel.newTab(url = lpTarget.url, isIncognito = false)
+                                    viewModel.setLongPressTarget(null)
+                                }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Incógnito",
+                                icon = VectorIcons.LockShield,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    viewModel.newTab(url = lpTarget.url, isIncognito = true)
+                                    viewModel.setLongPressTarget(null)
+                                }
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Copiar limpio",
+                                icon = VectorIcons.BookmarkStar,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    val clean = viewModel.cleanTrackingUrl(lpTarget.url)
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("url", clean))
+                                    viewModel.setLongPressTarget(null)
+                                }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = if (lpTarget.isImage) "Descargar img" else "Descargar",
+                                icon = VectorIcons.DownloadArrow,
+                                bg = colors.primary,
+                                fg = colors.onPrimary,
+                                onClick = {
+                                    viewModel.startManagedDownload(
+                                        url = lpTarget.url,
+                                        mimeType = if (lpTarget.isImage) "image/jpeg" else ""
+                                    )
+                                    viewModel.setLongPressTarget(null)
+                                }
                             )
                         }
                     }
@@ -3103,12 +3295,77 @@ private fun LibraryOverlay(
     }
 }
 
+private data class FileVisualInfo(
+    val category: DownloadCategory,
+    val icon: ImageVector,
+    val extBadge: String,
+    val color: Color
+)
+
+private fun downloadFileVisual(fileName: String, mimeType: String, primary: Color): FileVisualInfo {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    val mime = mimeType.lowercase()
+    return when {
+        ext in listOf("apk", "xapk", "apks") || mime.contains("android.package") ->
+            FileVisualInfo(DownloadCategory.APK, VectorIcons.PuzzleExtension, "APK", Color(0xFF288E56))
+        ext in listOf("mp3", "m4a", "wav", "flac", "opus", "ogg", "aac") || mime.startsWith("audio/") ->
+            FileVisualInfo(DownloadCategory.AUDIO, VectorIcons.Headphones, ext.uppercase().ifBlank { "AUD" }, Color(0xFF288E56))
+        ext in listOf("mp4", "mkv", "webm", "mov", "avi") || mime.startsWith("video/") ->
+            FileVisualInfo(DownloadCategory.VIDEO, VectorIcons.PipWindow, ext.uppercase().ifBlank { "VID" }, Color(0xFF3A6B88))
+        ext in listOf("png", "jpg", "jpeg", "webp", "gif", "svg") || mime.startsWith("image/") ->
+            FileVisualInfo(DownloadCategory.IMAGES, VectorIcons.BookReader, ext.uppercase().ifBlank { "IMG" }, Color(0xFF2E7D78))
+        ext in listOf("zip", "rar", "7z", "tar", "gz") || mime.contains("zip") || mime.contains("compressed") ->
+            FileVisualInfo(DownloadCategory.ARCHIVES, VectorIcons.TabsGrid, ext.uppercase().ifBlank { "ZIP" }, Color(0xFF5C6B73))
+        ext in listOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "txt", "csv", "json") || mime.contains("pdf") || mime.startsWith("text/") ->
+            FileVisualInfo(DownloadCategory.DOCS, VectorIcons.BookReader, ext.uppercase().ifBlank { "DOC" }, Color(0xFF3D5A80))
+        else ->
+            FileVisualInfo(DownloadCategory.ARCHIVES, VectorIcons.DownloadArrow, ext.uppercase().take(4).ifBlank { "FILE" }, primary)
+    }
+}
+
+@Composable
+private fun FileTypeBadgeIcon(
+    icon: ImageVector,
+    extLabel: String,
+    accent: Color
+) {
+    Column(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        Text(
+            text = extLabel,
+            color = accent,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+private fun formatDownloadSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    return when {
+        bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
+        bytes >= 1024L -> "%d KB".format(bytes / 1024L)
+        else -> "$bytes B"
+    }
+}
+
 @Composable
 private fun DownloadsOverlay(
     state: BrowserUiState,
     isStandaloneTab: Boolean = false,
     onBack: () -> Unit,
-    onOpenUrl: (String) -> Unit,
+    onOpenFile: (DownloadEntry) -> Unit,
+    onShareFile: (DownloadEntry) -> Unit,
+    onCancelDownload: (String) -> Unit,
     onClearDownloads: () -> Unit,
     onRemoveDownload: (String) -> Unit,
     onOpenFolder: () -> Unit,
@@ -3118,12 +3375,18 @@ private fun DownloadsOverlay(
     val colors = LocalParrotColors.current
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(DownloadCategory.ALL) }
     var menuExpanded by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(state.downloads, searchQuery) {
+    val filtered = remember(state.downloads, searchQuery, selectedCategory) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) state.downloads else state.downloads.filter { it.fileName.lowercase().contains(q) }
+        state.downloads.filter { d ->
+            val vis = downloadFileVisual(d.fileName, d.mimeType, colors.primary)
+            val catOk = selectedCategory == DownloadCategory.ALL || vis.category == selectedCategory
+            val qOk = q.isEmpty() || d.fileName.lowercase().contains(q)
+            catOk && qOk
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
@@ -3140,7 +3403,7 @@ private fun DownloadsOverlay(
                     SmallSquareIcon(VectorIcons.BackArrow, colors.surfaceMuted, colors.textPrimary, onBack)
                 }
                 Text(
-                    text = "Descargas",
+                    text = "Descargas (${state.downloads.count { !it.removed }})",
                     color = colors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -3206,23 +3469,48 @@ private fun DownloadsOverlay(
             }
         }
 
+        // Category Filter Chips (Chrome/Edge style)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(DownloadCategory.entries) { cat ->
+                val active = selectedCategory == cat
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (active) colors.primary else colors.surfaceMuted)
+                        .clickable { selectedCategory = cat }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = cat.label,
+                        color = if (active) colors.onPrimary else colors.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (filtered.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(colors.surface)
-                            .padding(24.dp),
+                            .padding(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (searchQuery.isNotBlank()) "Sin resultados para \"$searchQuery\"." else "No hay descargas recientes.",
+                            text = if (searchQuery.isNotBlank()) "Sin resultados para \"$searchQuery\"." else "No hay descargas en esta categoría.",
                             color = colors.textSecondary,
                             fontSize = 13.sp
                         )
@@ -3231,66 +3519,100 @@ private fun DownloadsOverlay(
             } else {
                 items(filtered, key = { it.id }) { dl ->
                     val isSelected = selectedId == dl.id
-                    Row(
+                    val vis = downloadFileVisual(dl.fileName, dl.mimeType, colors.primary)
+                    val isActive = dl.status == DownloadStatus.DOWNLOADING
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) colors.surfaceMuted else Color.Transparent)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected || isActive) colors.surface else colors.surface.copy(alpha = 0.85f))
                             .clickable {
-                                selectedId = if (isSelected) null else dl.id
+                                if (isActive) {
+                                    selectedId = if (isSelected) null else dl.id
+                                } else if (!dl.removed && dl.status == DownloadStatus.COMPLETED) {
+                                    onOpenFile(dl)
+                                } else {
+                                    selectedId = if (isSelected) null else dl.id
+                                }
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val lowerName = dl.fileName.lowercase()
-                        val badgeColor = when {
-                            lowerName.endsWith(".apk") -> Color(0xFF288E56)
-                            lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4") -> Color(0xFF288E56)
-                            lowerName.endsWith(".zip") || lowerName.endsWith(".rar") -> Color(0xFFD6A83E)
-                            else -> colors.primary
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(badgeColor.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = VectorIcons.DownloadArrow,
-                                contentDescription = null,
-                                tint = badgeColor,
-                                modifier = Modifier.size(18.dp)
+                            FileTypeBadgeIcon(
+                                icon = vis.icon,
+                                extLabel = vis.extBadge,
+                                accent = vis.color
                             )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = dl.fileName,
-                                color = if (dl.removed) colors.textSecondary else colors.textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textDecoration = if (dl.removed) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
-                            )
-                            Text(
-                                text = if (dl.removed) "Quitado" else "Abrir archivo",
-                                color = if (dl.removed) colors.textSecondary else colors.primary,
-                                fontSize = 12.sp,
-                                modifier = if (dl.removed) Modifier else Modifier.clickable {
-                                    if (dl.url.startsWith("http")) onOpenUrl(dl.url) else onOpenFolder()
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = dl.fileName,
+                                    color = if (dl.removed) colors.textSecondary else colors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textDecoration = if (dl.removed) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
+                                )
+                                val subtitle = when {
+                                    isActive -> listOf(
+                                        "${dl.progressPct}%",
+                                        dl.speedText,
+                                        if (dl.totalBytes > 0L) "${formatDownloadSize(dl.downloadedBytes)} / ${formatDownloadSize(dl.totalBytes)}" else formatDownloadSize(dl.downloadedBytes),
+                                        dl.etaText
+                                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                                    dl.removed -> "Quitado del historial"
+                                    dl.status == DownloadStatus.CANCELLED -> "Cancelado"
+                                    dl.status == DownloadStatus.FAILED -> "Error en la descarga"
+                                    else -> listOf(
+                                        "Completado",
+                                        formatDownloadSize(dl.totalBytes)
+                                    ).filter { it.isNotBlank() }.joinToString(" · ")
                                 }
-                            )
-                        }
-                        if (isSelected) {
+                                Text(
+                                    text = subtitle,
+                                    color = if (isActive) colors.primary else colors.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (!dl.removed) {
-                                    SmallSquareIcon(VectorIcons.BookmarkStar, colors.surface, colors.textPrimary, onOpenFolder)
+                                if (isActive) {
+                                    SmallSquareIcon(VectorIcons.CloseIcon, colors.dangerSoft, colors.danger) {
+                                        onCancelDownload(dl.id)
+                                    }
+                                } else {
+                                    if (!dl.removed && dl.status == DownloadStatus.COMPLETED) {
+                                        SmallSquareIcon(VectorIcons.ShareIcon, colors.surfaceMuted, colors.textPrimary) {
+                                            onShareFile(dl)
+                                        }
+                                    }
+                                    SmallSquareIcon(VectorIcons.TrashBin, colors.surfaceMuted, colors.textSecondary) {
+                                        onRemoveDownload(dl.id)
+                                    }
                                 }
-                                SmallSquareIcon(VectorIcons.TrashBin, colors.surface, colors.textPrimary) {
-                                    onRemoveDownload(dl.id)
-                                }
+                            }
+                        }
+                        if (isActive) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(colors.surfaceMuted)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth((dl.progressPct.coerceIn(2, 100) / 100f))
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(colors.primary)
+                                )
                             }
                         }
                     }
@@ -3974,13 +4296,35 @@ private fun SettingsOverlay(
                                         cm?.setPrimaryClip(ClipData.newPlainText("backup", viewModel.exportBackupJson()))
                                     }
                                 )
+                            }
+                        }
+                        item {
+                            var clrHistory by remember { mutableStateOf(true) }
+                            var clrCookies by remember { mutableStateOf(false) }
+                            var clrCache by remember { mutableStateOf(true) }
+                            var clrDownloads by remember { mutableStateOf(false) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Borrar datos de navegación", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                ToggleRow(title = "Historial de navegación", checked = clrHistory, onCheckedChange = { clrHistory = it })
+                                ToggleRow(title = "Cookies y sesiones de sitios", checked = clrCookies, onCheckedChange = { clrCookies = it })
+                                ToggleRow(title = "Caché e imágenes temporales", checked = clrCache, onCheckedChange = { clrCache = it })
+                                ToggleRow(title = "Historial de descargas", checked = clrDownloads, onCheckedChange = { clrDownloads = it })
                                 FlatButton(
                                     modifier = Modifier.fillMaxWidth(),
-                                    text = "Limpiar datos de navegación",
+                                    text = "Borrar datos seleccionados",
                                     icon = VectorIcons.TrashBin,
                                     bg = colors.dangerSoft,
                                     fg = colors.danger,
-                                    onClick = viewModel::clearAllBrowsingData
+                                    onClick = {
+                                        viewModel.clearBrowsingDataGranular(clrHistory, clrCookies, clrCache, clrDownloads)
+                                    }
                                 )
                             }
                         }

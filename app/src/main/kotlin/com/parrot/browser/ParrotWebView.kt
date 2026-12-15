@@ -140,24 +140,38 @@ fun createConfiguredWebView(
         }
 
         setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
-            val lowerUrl = url.lowercase()
-            if (lowerUrl.endsWith(".crx") || lowerUrl.endsWith(".zip") ||
-                mimetype == "application/x-chrome-extension"
-            ) {
+            val lowerUrl = url.lowercase().substringBefore("?")
+            if (lowerUrl.endsWith(".crx") || mimetype == "application/x-chrome-extension") {
                 viewModel.installExtensionFromUrl(url)
             } else {
-                runCatching {
-                    val fileName = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "descarga"
-                    val req = DownloadManager.Request(Uri.parse(url)).apply {
-                        setMimeType(mimetype)
-                        addRequestHeader("User-Agent", userAgent)
-                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                viewModel.startManagedDownload(
+                    url = url,
+                    userAgent = userAgent.orEmpty(),
+                    contentDisposition = contentDisposition.orEmpty(),
+                    mimeType = mimetype.orEmpty()
+                )
+            }
+        }
+
+        setOnLongClickListener { v ->
+            val wv = v as? WebView ?: return@setOnLongClickListener false
+            val hit = wv.hitTestResult
+            val extra = hit.extra?.trim().orEmpty()
+            if (extra.startsWith("http://") || extra.startsWith("https://")) {
+                when (hit.type) {
+                    WebView.HitTestResult.IMAGE_TYPE,
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        viewModel.setLongPressTarget(LongPressContextTarget(url = extra, isImage = true))
+                        true
                     }
-                    val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                    dm.enqueue(req)
-                    viewModel.recordDownload(fileName, url)
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                        viewModel.setLongPressTarget(LongPressContextTarget(url = extra, isImage = false))
+                        true
+                    }
+                    else -> false
                 }
+            } else {
+                false
             }
         }
 

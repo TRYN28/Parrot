@@ -2,7 +2,12 @@ package com.parrot.browser
 
 import android.app.Activity
 import android.app.Application
+import android.app.DownloadManager
 import android.app.role.RoleManager
+import android.os.Environment
+import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
+import java.net.URLDecoder
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -126,7 +131,8 @@ data class BrowserUiState(
     val remotePinPromptDevice: RemoteDesktopDevice? = null,
     val remoteStatus: RemotePlayerStatus = RemotePlayerStatus(),
     val remoteThumbBitmap: ImageBitmap? = null,
-    val remoteSearching: Boolean = false
+    val remoteSearching: Boolean = false,
+    val longPressTarget: LongPressContextTarget? = null
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -188,6 +194,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeProfileId = prefs.getString("active_profile_id", "default") ?: "default",
                 remoteControlEnabled = prefs.getBoolean("remote_control_enabled", false),
                 remoteAccount = prefs.getString("remote_account", "") ?: "",
+                downloads = loadSavedDownloads(),
                 tabs = if (restoredTabs.isNotEmpty()) restoredTabs else it.tabs,
                 activeTabId = if (restoredTabs.isNotEmpty()) restoredTabs.first().id else it.activeTabId
             )
@@ -1263,22 +1270,464 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun recordDownload(fileName: String, url: String) {
+    fun recordDownload(fileName: String, url: String, localPath: String = "", mimeType: String = "", totalBytes: Long = 0L) {
+        val cleanName = sanitizeDisplayFileName(fileName, mimeType)
         val entry = DownloadEntry(
             id = UUID.randomUUID().toString().take(8),
-            fileName = fileName,
+            fileName = cleanName,
             url = url,
-            timestamp = System.currentTimeMillis()
+            timestamp = System.currentTimeMillis(),
+            localPath = localPath,
+            mimeType = mimeType,
+            totalBytes = totalBytes,
+            downloadedBytes = totalBytes,
+            progressPct = 100,
+            status = DownloadStatus.COMPLETED
         )
         _uiState.update {
+            val next = listOf(entry) + it.downloads
+            saveDownloads(next)
             it.copy(
-                downloads = listOf(entry) + it.downloads,
-                statusMessage = "Descargando $fileName..."
+                downloads = next,
+                statusMessage = "Descargado: $cleanName"
+            )
+        }
+    }
+
+    fun startManagedDownload(
+        url: String,
+        userAgent: String = "",
+        contentDisposition: String = "",
+        mimeType: String = ""
+    ) {
+        val ctx = getApplication<Application>()
+        val cleanName = resolveCleanFileName(url, contentDisposition, mimeType)
+        val resolvedMime = mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: guessMimeFromFileName(cleanName)
+        val entryId = "dl-${System.currentTimeMillis()}"
+
+        val req = runCatching {
+            val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
+            DownloadManager.Request(Uri.parse(url)).apply {
+                if (resolvedMime.isNotBlank()) setMimeType(resolvedMime)
+                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
+                if (cookies.isNotBlank()) addRequestHeader("Cookie", cookies)
+                setTitle(cleanName)
+                setDescription("Descargando con Parrot")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, cleanName)
+            }
+        }.getOrNull()
+
+        if (req == null) {
+            _uiState.update { it.copy(statusMessage = "No se pudo iniciar la descarga de este enlace.") }
+            return
+        }
+
+        val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val sysId = runCatching { dm.enqueue(req) }.getOrElse { err ->
+            _uiState.update { it.copy(statusMessage = "Error al iniciar descarga: ${err.message}") }
+            return
+        }
+
+        val targetPath = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            cleanName
+        ).absolutePath
+
+        val initialEntry = DownloadEntry(
+            id = entryId,
+            fileName = cleanName,
+            url = url,
+            timestamp = System.currentTimeMillis(),
+            localPath = targetPath,
+            mimeType = resolvedMime,
+            progressPct = 1,
+            speedText = "Conectando...",
+            etaText = "",
+            status = DownloadStatus.DOWNLOADING,
+            systemDownloadId = sysId
+        )
+
+        _uiState.update { st ->
+            val next = listOf(initialEntry) + st.downloads
+            saveDownloads(next)
+            st.copy(
+                downloads = next,
+                activeDownload = ActiveDownloadState(
+                    id = entryId,
+                    fileName = cleanName,
+                    pct = 1,
+                    detail = "Iniciando descarga...",
+                    speedText = "Conectando...",
+                    localPath = targetPath,
+                    mimeType = resolvedMime,
+                    isCompleted = false
+                ),
+                activeDownloadPopupVisible = true
+            )
+        }
+
+        // Real-time progress, speed & ETA monitor coroutine
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastBytes = 0L
+            var lastTime = System.currentTimeMillis()
+            var finished = false
+            while (!finished) {
+                delay(350L)
+                val q = DownloadManager.Query().setFilterById(sysId)
+                val cursor = runCatching { dm.query(q) }.getOrNull()
+                if (cursor == null) break
+                cursor.use { c ->
+                    if (!c.moveToFirst()) {
+                        finished = true
+                        return@use
+                    }
+                    val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                    val dlIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                    val totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                    val uriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+
+                    val dmStatus = if (statusIdx >= 0) c.getInt(statusIdx) else DownloadManager.STATUS_RUNNING
+                    val dlBytes = if (dlIdx >= 0) c.getLong(dlIdx).coerceAtLeast(0L) else 0L
+                    val totBytes = if (totIdx >= 0) c.getLong(totIdx).coerceAtLeast(0L) else 0L
+                    val localUriStr = if (uriIdx >= 0) c.getString(uriIdx).orEmpty() else ""
+                    val resolvedPath = if (localUriStr.startsWith("file://")) {
+                        runCatching { Uri.parse(localUriStr).path.orEmpty() }.getOrDefault(targetPath)
+                    } else targetPath
+
+                    val now = System.currentTimeMillis()
+                    val dtSec = ((now - lastTime).coerceAtLeast(100L)) / 1000.0
+                    val bytesPerSec = if (dlBytes >= lastBytes) ((dlBytes - lastBytes) / dtSec).toLong() else 0L
+                    lastBytes = dlBytes
+                    lastTime = now
+
+                    val pct = when {
+                        dmStatus == DownloadManager.STATUS_SUCCESSFUL -> 100
+                        totBytes > 0L -> ((dlBytes * 100L) / totBytes).toInt().coerceIn(1, 99)
+                        else -> ((_uiState.value.activeDownload?.pct ?: 5) + 3).coerceAtMost(92)
+                    }
+                    val speedStr = if (bytesPerSec > 0L) formatSpeed(bytesPerSec) else "Descargando..."
+                    val sizeStr = if (totBytes > 0L) "${formatBytes(dlBytes)} de ${formatBytes(totBytes)}" else formatBytes(dlBytes)
+                    val etaStr = if (totBytes > dlBytes && bytesPerSec > 0L) {
+                        formatEta((totBytes - dlBytes) / bytesPerSec)
+                    } else ""
+                    val detailLine = listOf(speedStr, sizeStr, etaStr).filter { it.isNotBlank() }.joinToString(" · ")
+
+                    when (dmStatus) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            finished = true
+                            val finalSize = if (totBytes > 0L) totBytes else runCatching { File(resolvedPath).length() }.getOrDefault(dlBytes)
+                            updateDownloadEntry(entryId) { e ->
+                                e.copy(
+                                    localPath = resolvedPath,
+                                    totalBytes = finalSize,
+                                    downloadedBytes = finalSize,
+                                    progressPct = 100,
+                                    speedText = "",
+                                    etaText = "",
+                                    status = DownloadStatus.COMPLETED
+                                )
+                            }
+                            _uiState.update { st ->
+                                st.copy(
+                                    activeDownload = ActiveDownloadState(
+                                        id = entryId,
+                                        fileName = cleanName,
+                                        pct = 100,
+                                        detail = "Completado · ${formatBytes(finalSize)}",
+                                        sizeText = formatBytes(finalSize),
+                                        localPath = resolvedPath,
+                                        mimeType = resolvedMime,
+                                        isCompleted = true
+                                    ),
+                                    activeDownloadPopupVisible = true
+                                )
+                            }
+                            delay(10_000L)
+                            if (_uiState.value.activeDownload?.id == entryId) {
+                                _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+                            }
+                        }
+                        DownloadManager.STATUS_FAILED -> {
+                            finished = true
+                            updateDownloadEntry(entryId) { e ->
+                                e.copy(status = DownloadStatus.FAILED, speedText = "", etaText = "")
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    activeDownload = null,
+                                    activeDownloadPopupVisible = false,
+                                    statusMessage = "Error al descargar $cleanName"
+                                )
+                            }
+                        }
+                        else -> {
+                            updateDownloadEntry(entryId) { e ->
+                                e.copy(
+                                    localPath = resolvedPath,
+                                    totalBytes = totBytes,
+                                    downloadedBytes = dlBytes,
+                                    progressPct = pct,
+                                    speedText = speedStr,
+                                    etaText = etaStr,
+                                    status = DownloadStatus.DOWNLOADING
+                                )
+                            }
+                            _uiState.update { st ->
+                                st.copy(
+                                    activeDownload = ActiveDownloadState(
+                                        id = entryId,
+                                        fileName = cleanName,
+                                        pct = pct,
+                                        detail = detailLine.ifBlank { "Descargando..." },
+                                        speedText = speedStr,
+                                        etaText = etaStr,
+                                        sizeText = sizeStr,
+                                        localPath = resolvedPath,
+                                        mimeType = resolvedMime,
+                                        isCompleted = false
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateDownloadEntry(id: String, transform: (DownloadEntry) -> DownloadEntry) {
+        _uiState.update { st ->
+            val next = st.downloads.map { if (it.id == id) transform(it) else it }
+            saveDownloads(next)
+            st.copy(downloads = next)
+        }
+    }
+
+    fun cancelDownload(id: String) {
+        val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
+        if (target.systemDownloadId > 0L) {
+            runCatching {
+                val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.remove(target.systemDownloadId)
+            }
+        }
+        updateDownloadEntry(id) { it.copy(status = DownloadStatus.CANCELLED, speedText = "", etaText = "") }
+        if (_uiState.value.activeDownload?.id == id) {
+            _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+        }
+    }
+
+    fun openDownloadedFile(entry: DownloadEntry) {
+        val ctx = getApplication<Application>()
+        val file = entry.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), entry.fileName)
+        if (file.exists()) {
+            val opened = runCatching {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                val mime = entry.mimeType.ifBlank { guessMimeFromFileName(entry.fileName) }.ifBlank { "*/*" }
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (opened) return
+        }
+        openDownloadsFolder()
+    }
+
+    fun shareDownloadedFile(entry: DownloadEntry) {
+        val ctx = getApplication<Application>()
+        val file = entry.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), entry.fileName)
+        if (file.exists()) {
+            runCatching {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                val mime = entry.mimeType.ifBlank { guessMimeFromFileName(entry.fileName) }.ifBlank { "*/*" }
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(Intent.createChooser(intent, "Compartir archivo").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+
+    private fun resolveCleanFileName(url: String, contentDisposition: String, mimeType: String): String {
+        // 1. Check RFC 5987 filename*=UTF-8''... or standard filename="..."
+        val cdName = Regex("filename\\*=(?:UTF-8''|utf-8'')([^;\\r\\n]+)", RegexOption.IGNORE_CASE)
+            .find(contentDisposition)?.groupValues?.getOrNull(1)?.let { raw ->
+                runCatching { URLDecoder.decode(raw.trim().trim('"'), "UTF-8") }.getOrNull()
+            }
+            ?: Regex("filename\\s*=\\s*\"?([^\";\\r\\n]+)\"?", RegexOption.IGNORE_CASE)
+                .find(contentDisposition)?.groupValues?.getOrNull(1)?.trim()
+
+        val guessed = cdName?.takeIf { it.isNotBlank() }
+            ?: runCatching { URLUtil.guessFileName(url, contentDisposition, mimeType) }.getOrNull()
+            ?: "archivo"
+
+        return sanitizeDisplayFileName(guessed, mimeType)
+    }
+
+    private fun sanitizeDisplayFileName(rawName: String, mimeType: String): String {
+        val decoded = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+        val noQuery = decoded.substringBefore("?").substringBefore("#").substringAfterLast("/")
+        var clean = noQuery.replace(Regex("[\\\\/:*?\"<>|\\r\\n]+"), "_").trim().trim('.')
+        val extFromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)?.lowercase()
+
+        // Detect gibberish/token filenames (e.g. 38+ chars with no spaces and random hash)
+        val base = clean.substringBeforeLast('.', clean)
+        val ext = clean.substringAfterLast('.', "").lowercase().takeIf { it.length in 1..6 && it != base.lowercase() }
+        val looksLikeHash = base.length > 36 && !base.contains(' ') && base.count { it.isLetterOrDigit() } > 30
+        if (clean.isBlank() || clean.equals("download", true) || clean.equals("downloadfile.bin", true) || looksLikeHash) {
+            val finalExt = ext ?: extFromMime ?: "bin"
+            val prefix = when {
+                mimeType.startsWith("audio/") || finalExt in listOf("mp3", "m4a", "wav", "flac", "opus") -> "Audio"
+                mimeType.startsWith("video/") || finalExt in listOf("mp4", "mkv", "webm") -> "Video"
+                mimeType.startsWith("image/") || finalExt in listOf("png", "jpg", "jpeg", "webp") -> "Imagen"
+                finalExt == "apk" -> "Aplicacion"
+                finalExt == "pdf" -> "Documento"
+                finalExt in listOf("zip", "rar", "7z") -> "Archivo"
+                else -> "Descarga"
+            }
+            val stamp = (System.currentTimeMillis() / 1000L) % 100000L
+            clean = "${prefix}_$stamp.$finalExt"
+        } else if (ext == null && !extFromMime.isNullOrBlank()) {
+            clean = "$clean.$extFromMime"
+        }
+        return clean.take(90)
+    }
+
+    private fun guessMimeFromFileName(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "apk" -> "application/vnd.android.package-archive"
+            "pdf" -> "application/pdf"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "opus", "ogg" -> "audio/ogg"
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "zip" -> "application/zip"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        val b = bytes.coerceAtLeast(0L)
+        return when {
+            b >= 1_048_576L -> "%.1f MB".format(b / 1_048_576.0)
+            b >= 1024L -> "%d KB".format(b / 1024L)
+            else -> "$b B"
+        }
+    }
+
+    private fun formatSpeed(bytesPerSec: Long): String = when {
+        bytesPerSec >= 1_048_576L -> "%.1f MB/s".format(bytesPerSec / 1_048_576.0)
+        bytesPerSec >= 1024L -> "%d KB/s".format(bytesPerSec / 1024L)
+        else -> "$bytesPerSec B/s"
+    }
+
+    private fun formatEta(seconds: Long): String = when {
+        seconds < 60L -> "${seconds.coerceAtLeast(1)} s restantes"
+        else -> "${seconds / 60} min ${seconds % 60} s"
+    }
+
+    private fun saveDownloads(list: List<DownloadEntry>) {
+        val arr = JSONArray()
+        list.take(80).forEach { d ->
+            arr.put(JSONObject().apply {
+                put("id", d.id)
+                put("fileName", d.fileName)
+                put("url", d.url)
+                put("timestamp", d.timestamp)
+                put("removed", d.removed)
+                put("localPath", d.localPath)
+                put("mimeType", d.mimeType)
+                put("totalBytes", d.totalBytes)
+                put("status", d.status.name)
+            })
+        }
+        prefs.edit().putString("downloads_json", arr.toString()).apply()
+    }
+
+    private fun loadSavedDownloads(): List<DownloadEntry> = runCatching {
+        val raw = prefs.getString("downloads_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val st = runCatching { DownloadStatus.valueOf(o.optString("status", "COMPLETED")) }.getOrDefault(DownloadStatus.COMPLETED)
+            DownloadEntry(
+                id = o.optString("id", "dl-$i"),
+                fileName = o.optString("fileName", "Archivo"),
+                url = o.optString("url"),
+                timestamp = o.optLong("timestamp", 0L),
+                removed = o.optBoolean("removed", false),
+                localPath = o.optString("localPath"),
+                mimeType = o.optString("mimeType"),
+                totalBytes = o.optLong("totalBytes", 0L),
+                downloadedBytes = o.optLong("totalBytes", 0L),
+                progressPct = if (st == DownloadStatus.COMPLETED) 100 else 0,
+                status = if (st == DownloadStatus.DOWNLOADING) DownloadStatus.FAILED else st
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    fun setLongPressTarget(target: LongPressContextTarget?) {
+        _uiState.update { it.copy(longPressTarget = target) }
+    }
+
+    fun cleanTrackingUrl(rawUrl: String): String = runCatching {
+        val uri = Uri.parse(rawUrl)
+        val blocked = setOf("fbclid", "gclid", "si", "igshid", "mc_cid", "mc_eid", "ref", "ref_src")
+        val names = uri.queryParameterNames.filterNot { k ->
+            val low = k.lowercase()
+            low.startsWith("utm_") || low in blocked
+        }
+        val b = uri.buildUpon().clearQuery()
+        names.forEach { k ->
+            uri.getQueryParameters(k).forEach { v -> b.appendQueryParameter(k, v) }
+        }
+        b.build().toString()
+    }.getOrDefault(rawUrl)
+
+    fun clearBrowsingDataGranular(
+        clearHistory: Boolean,
+        clearCookies: Boolean,
+        clearCache: Boolean,
+        clearDownloads: Boolean
+    ) {
+        if (clearCookies) {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+        }
+        if (clearCache) {
+            webViews.values.forEach { it.clearCache(true) }
+        }
+        _uiState.update { st ->
+            val nextDl = if (clearDownloads) emptyList() else st.downloads
+            if (clearDownloads) saveDownloads(emptyList())
+            st.copy(
+                history = if (clearHistory) emptyList() else st.history,
+                downloads = nextDl,
+                statusMessage = "Datos seleccionados eliminados."
             )
         }
     }
 
     fun clearDownloads() {
+        saveDownloads(emptyList())
         _uiState.update { it.copy(downloads = emptyList()) }
     }
 
@@ -1290,6 +1739,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 st.downloads.map { if (it.id == id) it.copy(removed = true) else it }
             }
+            saveDownloads(next)
             st.copy(downloads = next)
         }
     }

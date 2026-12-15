@@ -128,18 +128,56 @@ data class SavedCredential(
     val note: String = ""
 )
 
+enum class DownloadStatus {
+    DOWNLOADING,
+    COMPLETED,
+    FAILED,
+    CANCELLED
+}
+
+enum class DownloadCategory(val label: String) {
+    ALL("Todo"),
+    AUDIO("Audio"),
+    VIDEO("Video"),
+    APK("Apps"),
+    DOCS("Docs"),
+    IMAGES("Imágenes"),
+    ARCHIVES("Archivos")
+}
+
 data class DownloadEntry(
     val id: String,
     val fileName: String,
     val url: String,
     val timestamp: Long,
-    val removed: Boolean = false
+    val removed: Boolean = false,
+    val localPath: String = "",
+    val mimeType: String = "",
+    val totalBytes: Long = 0L,
+    val downloadedBytes: Long = 0L,
+    val progressPct: Int = 100,
+    val speedText: String = "",
+    val etaText: String = "",
+    val status: DownloadStatus = DownloadStatus.COMPLETED,
+    val systemDownloadId: Long = -1L
 )
 
 data class ActiveDownloadState(
     val fileName: String,
     val pct: Int,
-    val detail: String
+    val detail: String,
+    val id: String = "",
+    val speedText: String = "",
+    val etaText: String = "",
+    val sizeText: String = "",
+    val localPath: String = "",
+    val mimeType: String = "",
+    val isCompleted: Boolean = false
+)
+
+data class LongPressContextTarget(
+    val url: String,
+    val isImage: Boolean = false
 )
 
 data class ReaderArticle(
