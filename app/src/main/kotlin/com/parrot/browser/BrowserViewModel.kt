@@ -3227,6 +3227,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun sendRemoteFastInput(action: String, extras: Map<String, Any> = emptyMap()) {
+        val cur = _uiState.value
+        val dev = cur.connectedRemoteDevice ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                put("action", action)
+                extras.forEach { (k, v) -> put(k, v) }
+            }
+            ParrotRemoteClient.sendCommand(dev, cur.remoteAccount, cur.remotePin, payload)
+        }
+    }
+
     fun sendRemoteCommand(action: String, extras: Map<String, Any> = emptyMap()) {
         val cur = _uiState.value
         val dev = cur.connectedRemoteDevice ?: return

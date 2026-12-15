@@ -107,12 +107,19 @@ object ParrotRemoteClient {
         )
     }.getOrNull()
 
+    private fun clientNameHeader(account: String): String {
+        val model = android.os.Build.MODEL?.trim().orEmpty().ifBlank { "Android" }
+        val acc = account.trim()
+        return if (acc.isNotEmpty()) "$model ($acc)" else model
+    }
+
     fun fetchStatus(device: RemoteDesktopDevice, account: String, pin: String): RemotePlayerStatus = runCatching {
         val conn = URL("http://${device.ip}:${device.port}/status").openConnection() as HttpURLConnection
         conn.connectTimeout = 3000
         conn.readTimeout = 3000
         conn.setRequestProperty("X-Parrot-Account", account.trim())
         conn.setRequestProperty("X-Parrot-Pin", pin.trim())
+        conn.setRequestProperty("X-Parrot-Client", clientNameHeader(account))
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val body = stream?.bufferedReader()?.readText().orEmpty()
@@ -175,6 +182,7 @@ object ParrotRemoteClient {
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
         conn.setRequestProperty("X-Parrot-Account", account.trim())
         conn.setRequestProperty("X-Parrot-Pin", pin.trim())
+        conn.setRequestProperty("X-Parrot-Client", clientNameHeader(account))
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         val text = stream?.bufferedReader()?.readText().orEmpty()

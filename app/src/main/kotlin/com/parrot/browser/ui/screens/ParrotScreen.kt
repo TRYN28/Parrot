@@ -89,6 +89,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import android.content.ClipData
@@ -4942,6 +4944,7 @@ private fun RemoteControlOverlay(
     val dev = state.connectedRemoteDevice
     val st = state.remoteStatus
     var searchQuery by remember { mutableStateOf("") }
+    var remoteMode by remember { mutableStateOf(0) } // 0 = Música y Resultados, 1 = Panel Táctil, 2 = D-Pad / Teclado
 
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
         ChromeSubScreenHeader(
@@ -5046,6 +5049,233 @@ private fun RemoteControlOverlay(
                     }
                 }
 
+                // 1b. 3-Mode Selector: Música/Resultados | Panel Táctil | Control D-Pad
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surface)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            0 to "Música",
+                            1 to "Panel táctil",
+                            2 to "D-Pad / Teclas"
+                        ).forEach { (idx, label) ->
+                            val selected = remoteMode == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) colors.primary else Color.Transparent)
+                                    .clickable { remoteMode = idx }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) colors.onPrimary else colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Mode 1: Interactive Mouse Trackpad
+                if (remoteMode == 1) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(colors.surface)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Panel táctil (Mouse del PC)", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surfaceMuted)
+                                    .pointerInput(dev.deviceId) {
+                                        detectTapGestures(
+                                            onTap = { viewModel.sendRemoteFastInput("mouse_click") }
+                                        )
+                                    }
+                                    .pointerInput(dev.deviceId) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val dx = (dragAmount.x * 1.9f).toInt()
+                                            val dy = (dragAmount.y * 1.9f).toInt()
+                                            if (dx != 0 || dy != 0) {
+                                                viewModel.sendRemoteFastInput("mouse_move", mapOf("dx" to dx, "dy" to dy))
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(VectorIcons.DesktopMonitor, null, tint = colors.textSecondary.copy(alpha = 0.55f), modifier = Modifier.size(28.dp))
+                                    Text("Desliza para mover el cursor · Toca para clic", color = colors.textSecondary, fontSize = 12.sp)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Clic izq.",
+                                    icon = VectorIcons.CheckMark,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = { viewModel.sendRemoteFastInput("mouse_click") }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Clic der.",
+                                    icon = VectorIcons.MoreDots,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.sendRemoteFastInput("mouse_right_click") }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Subir",
+                                    icon = VectorIcons.ChevronUp,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.sendRemoteFastInput("mouse_scroll", mapOf("dy" to 240)) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Bajar",
+                                    icon = VectorIcons.ChevronDown,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.sendRemoteFastInput("mouse_scroll", mapOf("dy" to -240)) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Atrás",
+                                    icon = VectorIcons.BackArrow,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.sendRemoteCommand("back") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Mode 2: Directional D-Pad & Tab Keyboard Navigation
+                if (remoteMode == 2) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(colors.surface)
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Control direccional y Tabulador", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            // Up
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 76.dp, height = 54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "up")) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.ChevronUp, "Arriba", tint = colors.textPrimary, modifier = Modifier.size(24.dp))
+                            }
+                            // Left | Enter | Right
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 68.dp, height = 60.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(colors.surfaceMuted)
+                                        .clickable { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "left")) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(VectorIcons.BackArrow, "Izquierda", tint = colors.textPrimary, modifier = Modifier.size(24.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(76.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(colors.primary)
+                                        .clickable { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "enter")) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("OK", color = colors.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 68.dp, height = 60.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(colors.surfaceMuted)
+                                        .clickable { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "right")) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(VectorIcons.ForwardArrow, "Derecha", tint = colors.textPrimary, modifier = Modifier.size(24.dp))
+                                }
+                            }
+                            // Down
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 76.dp, height = 54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "down")) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.ChevronDown, "Abajo", tint = colors.textPrimary, modifier = Modifier.size(24.dp))
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Tab ant.",
+                                    icon = VectorIcons.BackArrow,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "shift_tab")) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Tab sig.",
+                                    icon = VectorIcons.ForwardArrow,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = { viewModel.sendRemoteFastInput("key_nav", mapOf("key" to "tab")) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Atrás",
+                                    icon = VectorIcons.BackArrow,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { viewModel.sendRemoteCommand("back") }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 2. Audio-Only Player Card (NO video stream — thumbnail, title, duration, transport & nav)
                 item {
                     Column(
@@ -5130,52 +5360,67 @@ private fun RemoteControlOverlay(
                             }
                         }
 
-                        // Primary Transport Controls: Prev | -10s | Play/Pause | +10s | Next
+                        // Primary Transport Controls: Prev | -10s | Play/Pause | +10s | Next (crisp native media icons)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FlatButton(
-                                modifier = Modifier.weight(1f),
-                                text = "Ant.",
-                                icon = VectorIcons.BackArrow,
-                                bg = colors.surfaceMuted,
-                                fg = colors.textPrimary,
-                                onClick = { viewModel.sendRemoteCommand("prev") }
-                            )
-                            FlatButton(
-                                modifier = Modifier.weight(1f),
-                                text = "-10s",
-                                icon = VectorIcons.BackArrow,
-                                bg = colors.surfaceMuted,
-                                fg = colors.textPrimary,
-                                onClick = { viewModel.sendRemoteCommand("seek_rel", mapOf("delta" to -10.0)) }
-                            )
-                            FlatButton(
-                                modifier = Modifier.weight(1.35f),
-                                text = if (st.isPlaying) "Pausa" else "Play",
-                                icon = VectorIcons.Headphones,
-                                bg = colors.primary,
-                                fg = colors.onPrimary,
-                                onClick = { viewModel.sendRemoteCommand("play_pause") }
-                            )
-                            FlatButton(
-                                modifier = Modifier.weight(1f),
-                                text = "+10s",
-                                icon = VectorIcons.ForwardArrow,
-                                bg = colors.surfaceMuted,
-                                fg = colors.textPrimary,
-                                onClick = { viewModel.sendRemoteCommand("seek_rel", mapOf("delta" to 10.0)) }
-                            )
-                            FlatButton(
-                                modifier = Modifier.weight(1f),
-                                text = "Sig.",
-                                icon = VectorIcons.ForwardArrow,
-                                bg = colors.surfaceMuted,
-                                fg = colors.textPrimary,
-                                onClick = { viewModel.sendRemoteCommand("next") }
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { viewModel.sendRemoteCommand("prev") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.SkipPrevious, "Anterior", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { viewModel.sendRemoteCommand("seek_rel", mapOf("delta" to -10.0)) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.Rewind10, "-10s", tint = colors.textPrimary, modifier = Modifier.size(21.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(colors.primary)
+                                    .clickable { viewModel.sendRemoteCommand("play_pause") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (st.isPlaying) VectorIcons.PauseBars else VectorIcons.PlayTriangle,
+                                    contentDescription = if (st.isPlaying) "Pausa" else "Reproducir",
+                                    tint = colors.onPrimary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { viewModel.sendRemoteCommand("seek_rel", mapOf("delta" to 10.0)) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.Forward10, "+10s", tint = colors.textPrimary, modifier = Modifier.size(21.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceMuted)
+                                    .clickable { viewModel.sendRemoteCommand("next") },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.SkipNext, "Siguiente", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+                            }
                         }
 
                         // Navigation Controls: Retroceder (Back) | Enter | Silenciar | Desconectar

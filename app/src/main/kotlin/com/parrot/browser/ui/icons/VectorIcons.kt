@@ -290,4 +290,72 @@ object VectorIcons {
             }
         }.build()
     }
+
+    val PlayTriangle: ImageVector by lazy {
+        ImageVector.Builder("PlayTriangle", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7f, 5.2f)
+                lineTo(19f, 12f)
+                lineTo(7f, 18.8f)
+                close()
+            }
+        }.build()
+    }
+
+    val PauseBars: ImageVector by lazy {
+        ImageVector.Builder("PauseBars", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6.5f, 5f); lineTo(10.2f, 5f); lineTo(10.2f, 19f); lineTo(6.5f, 19f); close()
+                moveTo(13.8f, 5f); lineTo(17.5f, 5f); lineTo(17.5f, 19f); lineTo(13.8f, 19f); close()
+            }
+        }.build()
+    }
+
+    val SkipPrevious: ImageVector by lazy {
+        ImageVector.Builder("SkipPrevious", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(5.5f, 5.5f); lineTo(7.8f, 5.5f); lineTo(7.8f, 18.5f); lineTo(5.5f, 18.5f); close()
+                moveTo(18.5f, 5.8f); lineTo(9.2f, 12f); lineTo(18.5f, 18.2f); close()
+            }
+        }.build()
+    }
+
+    val SkipNext: ImageVector by lazy {
+        ImageVector.Builder("SkipNext", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(16.2f, 5.5f); lineTo(18.5f, 5.5f); lineTo(18.5f, 18.5f); lineTo(16.2f, 18.5f); close()
+                moveTo(5.5f, 5.8f); lineTo(14.8f, 12f); lineTo(5.5f, 18.2f); close()
+            }
+        }.build()
+    }
+
+    val Rewind10: ImageVector by lazy {
+        ImageVector.Builder("Rewind10", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(11f, 7f); lineTo(5f, 12f); lineTo(11f, 17f)
+                moveTo(18.5f, 7f); lineTo(12.5f, 12f); lineTo(18.5f, 17f)
+            }
+        }.build()
+    }
+
+    val Forward10: ImageVector by lazy {
+        ImageVector.Builder("Forward10", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5.5f, 7f); lineTo(11.5f, 12f); lineTo(5.5f, 17f)
+                moveTo(13f, 7f); lineTo(19f, 12f); lineTo(13f, 17f)
+            }
+        }.build()
+    }
 }
