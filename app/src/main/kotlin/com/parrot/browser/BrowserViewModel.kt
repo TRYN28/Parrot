@@ -359,49 +359,67 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         if (_uiState.value.updateDownloadProgress != null) return
 
-        viewModelScope.launch(Dispatchers.IO) {
+        ParrotDownloadService.downloadScope.launch {
             _uiState.update { it.copy(updateDownloadProgress = 0) }
-            runCatching {
-                val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
-                val apkFile = File(updatesDir, "Parrot-update.apk")
-                if (apkFile.exists()) apkFile.delete()
+            val notifTitle = "Actualizando Parrot v${update.version}"
+            ParrotDownloadService.beginTask(app, notifTitle, "Conectando...", 0)
+            try {
+                runCatching {
+                    val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+                    val apkFile = File(updatesDir, "Parrot-update.apk")
+                    if (apkFile.exists()) apkFile.delete()
 
-                val conn = URL(update.apkUrl).openConnection() as HttpURLConnection
-                conn.instanceFollowRedirects = true
-                conn.connectTimeout = 15000
-                conn.readTimeout = 30000
-                val total = conn.contentLength.coerceAtLeast(1)
+                    val conn = URL(update.apkUrl).openConnection() as HttpURLConnection
+                    conn.instanceFollowRedirects = true
+                    conn.connectTimeout = 20000
+                    conn.readTimeout = 45000
+                    val total = conn.contentLengthLong.coerceAtLeast(1L)
 
-                conn.inputStream.use { input ->
-                    apkFile.outputStream().use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        var downloaded = 0L
-                        var read: Int
-                        while (input.read(buf).also { read = it } != -1) {
-                            output.write(buf, 0, read)
-                            downloaded += read
-                            val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
-                            _uiState.update { it.copy(updateDownloadProgress = pct) }
+                    conn.inputStream.use { input ->
+                        apkFile.outputStream().use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var downloaded = 0L
+                            var read: Int
+                            while (input.read(buf).also { read = it } != -1) {
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                _uiState.update { it.copy(updateDownloadProgress = pct) }
+                                ParrotDownloadService.updateProgress(
+                                    app,
+                                    notifTitle,
+                                    "$pct% · ${formatBytes(downloaded)} de ${formatBytes(total)}",
+                                    pct
+                                )
+                            }
                         }
                     }
-                }
-                apkFile
-            }.onSuccess { apkFile ->
-                _uiState.update { it.copy(updateDownloadProgress = null) }
-                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                app.startActivity(installIntent)
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        updateDownloadProgress = null,
-                        statusMessage = "Error descargando actualización: ${err.message}"
+                    apkFile
+                }.onSuccess { apkFile ->
+                    _uiState.update { it.copy(updateDownloadProgress = null) }
+                    val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ParrotDownloadService.notifyCompleted(
+                        app,
+                        "Parrot v${update.version} listo para instalar",
+                        "Toca aquí para instalar la actualización",
+                        installIntent
                     )
+                    runCatching { app.startActivity(installIntent) }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadProgress = null,
+                            statusMessage = "Error descargando actualización: ${err.message}"
+                        )
+                    }
                 }
+            } finally {
+                ParrotDownloadService.endTask(app)
             }
         }
     }
@@ -1368,14 +1386,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
-        // Direct streaming downloader with REAL Pause/Resume, Cancel, Speed & ETA
-        viewModelScope.launch(Dispatchers.IO) {
+        // Background-safe streaming downloader with ForegroundService (dataSync), WakeLock, Pause/Resume & Cancel
+        ParrotDownloadService.downloadScope.launch {
+            ParrotDownloadService.beginTask(ctx, finalName, "Conectando...", 1)
+            try {
             val outcome = runCatching {
                 val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
-                    connectTimeout = 15_000
-                    readTimeout = 20_000
+                    connectTimeout = 20_000
+                    readTimeout = 45_000
                     if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
                     else setRequestProperty("User-Agent", UserAgentProfile.CHROME_MOBILE.ua)
                     if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
@@ -1421,6 +1441,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                                 val etaStr = if (totBytes > dlBytes && bps > 0L) formatEta((totBytes - dlBytes) / bps) else ""
                                 val detailLine = listOf(speedStr, sizeStr, etaStr).filter { it.isNotBlank() }.joinToString(" · ")
 
+                                ParrotDownloadService.updateProgress(
+                                    ctx,
+                                    finalName,
+                                    detailLine.ifBlank { "$pct% descargado" },
+                                    pct
+                                )
                                 updateDownloadEntry(entryId) { e ->
                                     e.copy(
                                         totalBytes = totBytes,
@@ -1477,6 +1503,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             status = DownloadStatus.COMPLETED
                         )
                     }
+                    val openIntent = runCatching {
+                        val fileUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(fileUri, resolvedMime.ifBlank { "*/*" })
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }.getOrNull()
+                    ParrotDownloadService.notifyCompleted(
+                        ctx,
+                        finalName,
+                        "Descarga completada · ${formatBytes(finalSize)}",
+                        openIntent
+                    )
                     _uiState.update { st ->
                         st.copy(
                             activeDownload = ActiveDownloadState(
@@ -1511,6 +1550,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
             pausedDownloadIds.remove(entryId)
             cancelledDownloadIds.remove(entryId)
+            } finally {
+                ParrotDownloadService.endTask(ctx)
+            }
         }
     }
 
@@ -2227,30 +2269,41 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeDownloadPopupVisible = true
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val bridge = ParrotExtBridge(getApplication(), this@BrowserViewModel)
-            val raw = bridge.downloadYouTubeMedia(url, optionId, "none") { pct, detail ->
-                _uiState.update { st ->
-                    st.copy(activeDownload = ActiveDownloadState(displayName, pct.coerceIn(0, 100), detail))
+        val app = getApplication<Application>()
+        ParrotDownloadService.downloadScope.launch {
+            ParrotDownloadService.beginTask(app, displayName, "Preparando descarga...", 1)
+            try {
+                val bridge = ParrotExtBridge(app, this@BrowserViewModel)
+                val raw = bridge.downloadYouTubeMedia(url, optionId, "none") { pct, detail ->
+                    val clamped = pct.coerceIn(0, 100)
+                    ParrotDownloadService.updateProgress(app, displayName, detail.ifBlank { "$clamped%" }, clamped)
+                    _uiState.update { st ->
+                        st.copy(activeDownload = ActiveDownloadState(displayName, clamped, detail))
+                    }
                 }
-            }
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-            val ok = json?.optBoolean("ok", false) == true
-            val msg = if (ok) {
-                "Descargado en ${json.optString("file", "Descargas/AdDock")}"
-            } else {
-                json?.optString("error") ?: "Error al iniciar la descarga."
-            }
-            _uiState.update {
-                it.copy(
-                    statusMessage = msg,
-                    activeDownload = if (ok) ActiveDownloadState(displayName, 100, "Completado") else null,
-                    activeDownloadPopupVisible = ok
-                )
-            }
-            if (ok) {
-                kotlinx.coroutines.delay(12_000L)
-                _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                val ok = json?.optBoolean("ok", false) == true
+                val msg = if (ok) {
+                    "Descargado en ${json.optString("file", "Descargas/AdDock")}"
+                } else {
+                    json?.optString("error") ?: "Error al iniciar la descarga."
+                }
+                if (ok) {
+                    ParrotDownloadService.notifyCompleted(app, displayName, msg)
+                }
+                _uiState.update {
+                    it.copy(
+                        statusMessage = msg,
+                        activeDownload = if (ok) ActiveDownloadState(displayName, 100, "Completado") else null,
+                        activeDownloadPopupVisible = ok
+                    )
+                }
+                if (ok) {
+                    kotlinx.coroutines.delay(12_000L)
+                    _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+                }
+            } finally {
+                ParrotDownloadService.endTask(app)
             }
         }
     }
