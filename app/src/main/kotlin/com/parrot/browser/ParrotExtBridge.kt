@@ -99,6 +99,11 @@ class ParrotExtBridge(
     }
 
     @JavascriptInterface
+    fun reportGoogleProfile(name: String, email: String, avatarUrl: String) {
+        viewModel.updateDetectedGoogleProfile(name, email, avatarUrl)
+    }
+
+    @JavascriptInterface
     fun installStoreExtension(extId: String, store: String) {
         val cleanId = extId.trim()
         if (cleanId.isEmpty()) return

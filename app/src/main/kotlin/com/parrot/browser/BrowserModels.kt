@@ -88,8 +88,13 @@ data class UserProfile(
     val email: String = "",
     val provider: String = "local",
     val avatarColorHex: Long = 0xFF3A6B88,
-    val syncEnabled: Boolean = false
-)
+    val syncEnabled: Boolean = false,
+    val avatarDataUrl: String = "",
+    val googleAvatarUrl: String = ""
+) {
+    val effectiveAvatar: String
+        get() = avatarDataUrl.ifBlank { googleAvatarUrl }
+}
 
 data class ExtensionInfo(
     val id: String,

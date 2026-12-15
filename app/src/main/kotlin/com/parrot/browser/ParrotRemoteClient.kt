@@ -48,8 +48,32 @@ data class RemotePlayerStatus(
     val searchResults: List<RemoteSearchResult> = emptyList()
 )
 
+data class RemoteControllerProfile(
+    val profileName: String = "Parrot Android",
+    val account: String = "",
+    val deviceName: String = android.os.Build.MODEL?.trim().orEmpty().ifBlank { "Android" },
+    val avatar: String = "",
+    val avatarColorHex: String = "#3A6B88",
+    val localIp: String = ""
+)
+
 object ParrotRemoteClient {
     const val DISCOVERY_PORT = 47820
+
+    fun getLocalIpv4(): String = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces()?.toList()?.forEach { nif ->
+            if (!nif.isUp || nif.isLoopback) return@forEach
+            nif.inetAddresses?.toList()?.forEach { addr ->
+                if (!addr.isLoopbackAddress && addr is java.net.Inet4Address) {
+                    val host = addr.hostAddress.orEmpty()
+                    if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.")) {
+                        return host
+                    }
+                }
+            }
+        }
+        ""
+    }.getOrDefault("")
 
     fun discoverDesktopDevices(timeoutMs: Int = 2200): List<RemoteDesktopDevice> {
         val found = linkedMapOf<String, RemoteDesktopDevice>()
@@ -107,19 +131,79 @@ object ParrotRemoteClient {
         )
     }.getOrNull()
 
-    private fun clientNameHeader(account: String): String {
-        val model = android.os.Build.MODEL?.trim().orEmpty().ifBlank { "Android" }
-        val acc = account.trim()
-        return if (acc.isNotEmpty()) "$model ($acc)" else model
+    private fun clientNameHeader(controller: RemoteControllerProfile): String {
+        val name = controller.profileName.trim().ifBlank { controller.deviceName }
+        val dev = controller.deviceName.trim()
+        return if (dev.isNotEmpty() && !name.equals(dev, ignoreCase = true)) "$name · $dev" else name
     }
 
-    fun fetchStatus(device: RemoteDesktopDevice, account: String, pin: String): RemotePlayerStatus = runCatching {
+    private fun applyControllerHeaders(conn: HttpURLConnection, controller: RemoteControllerProfile, pin: String) {
+        conn.setRequestProperty("X-Parrot-Account", controller.account.trim())
+        conn.setRequestProperty("X-Parrot-Pin", pin.trim())
+        conn.setRequestProperty("X-Parrot-Client", clientNameHeader(controller))
+        conn.setRequestProperty("X-Parrot-Profile", controller.profileName.trim())
+        conn.setRequestProperty("X-Parrot-Device", controller.deviceName.trim())
+        conn.setRequestProperty("X-Parrot-Color", controller.avatarColorHex.trim())
+        if (controller.localIp.isNotBlank()) {
+            conn.setRequestProperty("X-Parrot-Client-Ip", controller.localIp.trim())
+        }
+    }
+
+    fun sendConnect(
+        device: RemoteDesktopDevice,
+        controller: RemoteControllerProfile,
+        pin: String
+    ): JSONObject? = runCatching {
+        val conn = URL("http://${device.ip}:${device.port}/connect").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 4000
+        conn.readTimeout = 4000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        applyControllerHeaders(conn, controller, pin)
+        val payload = JSONObject().apply {
+            put("profile_name", controller.profileName)
+            put("account", controller.account)
+            put("device_name", controller.deviceName)
+            put("avatar", controller.avatar)
+            put("avatar_color", controller.avatarColorHex)
+            put("client_ip", controller.localIp)
+        }
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.readText().orEmpty()
+        JSONObject(text)
+    }.getOrNull()
+
+    fun sendDisconnect(
+        device: RemoteDesktopDevice,
+        controller: RemoteControllerProfile,
+        pin: String
+    ) {
+        runCatching {
+            val conn = URL("http://${device.ip}:${device.port}/disconnect").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 2500
+            conn.readTimeout = 2500
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            applyControllerHeaders(conn, controller, pin)
+            val payload = JSONObject().apply {
+                put("profile_name", controller.profileName)
+                put("account", controller.account)
+                put("device_name", controller.deviceName)
+                put("client_ip", controller.localIp)
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            conn.responseCode
+        }
+    }
+
+    fun fetchStatus(device: RemoteDesktopDevice, controller: RemoteControllerProfile, pin: String): RemotePlayerStatus = runCatching {
         val conn = URL("http://${device.ip}:${device.port}/status").openConnection() as HttpURLConnection
         conn.connectTimeout = 3000
         conn.readTimeout = 3000
-        conn.setRequestProperty("X-Parrot-Account", account.trim())
-        conn.setRequestProperty("X-Parrot-Pin", pin.trim())
-        conn.setRequestProperty("X-Parrot-Client", clientNameHeader(account))
+        applyControllerHeaders(conn, controller, pin)
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val body = stream?.bufferedReader()?.readText().orEmpty()
@@ -170,7 +254,7 @@ object ParrotRemoteClient {
 
     fun sendCommand(
         device: RemoteDesktopDevice,
-        account: String,
+        controller: RemoteControllerProfile,
         pin: String,
         payload: JSONObject
     ): JSONObject? = runCatching {
@@ -180,9 +264,12 @@ object ParrotRemoteClient {
         conn.readTimeout = 8000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        conn.setRequestProperty("X-Parrot-Account", account.trim())
-        conn.setRequestProperty("X-Parrot-Pin", pin.trim())
-        conn.setRequestProperty("X-Parrot-Client", clientNameHeader(account))
+        applyControllerHeaders(conn, controller, pin)
+        if (!payload.has("profile_name")) payload.put("profile_name", controller.profileName)
+        if (!payload.has("device_name")) payload.put("device_name", controller.deviceName)
+        if (!payload.has("account")) payload.put("account", controller.account)
+        if (!payload.has("avatar_color")) payload.put("avatar_color", controller.avatarColorHex)
+        if (!payload.has("client_ip")) payload.put("client_ip", controller.localIp)
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         val text = stream?.bufferedReader()?.readText().orEmpty()

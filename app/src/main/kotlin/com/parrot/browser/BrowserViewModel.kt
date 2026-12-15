@@ -3045,7 +3045,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 email = o.optString("email"),
                 provider = o.optString("provider", "local"),
                 avatarColorHex = o.optLong("color", 0xFF3A6B88),
-                syncEnabled = o.optBoolean("sync", false)
+                syncEnabled = o.optBoolean("sync", false),
+                avatarDataUrl = o.optString("avatar_data", ""),
+                googleAvatarUrl = o.optString("google_avatar", "")
             )
         }
     }.getOrDefault(defaultProfiles())
@@ -3060,9 +3062,100 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 put("provider", p.provider)
                 put("color", p.avatarColorHex)
                 put("sync", p.syncEnabled)
+                put("avatar_data", p.avatarDataUrl)
+                put("google_avatar", p.googleAvatarUrl)
             })
         }
         prefs.edit().putString("profiles_json", arr.toString()).apply()
+    }
+
+    fun setActiveProfileAvatarFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dataUrl = runCatching {
+                val input = getApplication<Application>().contentResolver.openInputStream(uri) ?: return@runCatching null
+                val rawBmp = input.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return@runCatching null
+                val size = minOf(rawBmp.width, rawBmp.height)
+                val x = (rawBmp.width - size) / 2
+                val y = (rawBmp.height - size) / 2
+                val square = android.graphics.Bitmap.createBitmap(rawBmp, x, y, size, size)
+                val scaled = android.graphics.Bitmap.createScaledBitmap(square, 128, 128, true)
+                val baos = java.io.ByteArrayOutputStream()
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, baos)
+                val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                if (square !== rawBmp) square.recycle()
+                if (scaled !== square) scaled.recycle()
+                rawBmp.recycle()
+                "data:image/jpeg;base64,$b64"
+            }.getOrNull() ?: return@launch
+
+            val activeId = _uiState.value.activeProfileId
+            val next = _uiState.value.profiles.map {
+                if (it.id == activeId) it.copy(avatarDataUrl = dataUrl) else it
+            }
+            saveProfiles(next)
+            _uiState.update { it.copy(profiles = next, statusMessage = "Foto de perfil actualizada.") }
+            val connectedDev = _uiState.value.connectedRemoteDevice
+            if (connectedDev != null) {
+                ParrotRemoteClient.sendConnect(connectedDev, currentRemoteControllerProfile(), _uiState.value.remotePin)
+            }
+        }
+    }
+
+    fun clearActiveProfileCustomAvatar() {
+        val activeId = _uiState.value.activeProfileId
+        val next = _uiState.value.profiles.map {
+            if (it.id == activeId) it.copy(avatarDataUrl = "") else it
+        }
+        saveProfiles(next)
+        _uiState.update { it.copy(profiles = next, statusMessage = "Foto personalizada eliminada.") }
+        val connectedDev = _uiState.value.connectedRemoteDevice
+        if (connectedDev != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                ParrotRemoteClient.sendConnect(connectedDev, currentRemoteControllerProfile(), _uiState.value.remotePin)
+            }
+        }
+    }
+
+    fun updateDetectedGoogleProfile(name: String, email: String, avatarUrl: String) {
+        val cleanAvatar = avatarUrl.trim()
+        val cleanEmail = email.trim()
+        val cleanName = name.trim()
+        if (cleanAvatar.isBlank() && cleanEmail.isBlank()) return
+        val activeId = _uiState.value.activeProfileId
+        var changed = false
+        val next = _uiState.value.profiles.map { p ->
+            if (p.id == activeId) {
+                val newG = if (cleanAvatar.startsWith("http")) cleanAvatar else p.googleAvatarUrl
+                val newEmail = if (p.email.isBlank() && cleanEmail.isNotBlank()) cleanEmail else p.email
+                val newName = if (p.name == "Principal" && cleanName.isNotBlank()) cleanName else p.name
+                val newProvider = if (cleanAvatar.startsWith("http") || cleanEmail.isNotBlank()) "google" else p.provider
+                if (newG != p.googleAvatarUrl || newEmail != p.email || newName != p.name) {
+                    changed = true
+                    p.copy(name = newName, email = newEmail, provider = newProvider, googleAvatarUrl = newG)
+                } else p
+            } else p
+        }
+        if (changed) {
+            saveProfiles(next)
+            _uiState.update { it.copy(profiles = next) }
+        }
+    }
+
+    private fun currentRemoteControllerProfile(): RemoteControllerProfile {
+        val st = _uiState.value
+        val activeProf = st.profiles.firstOrNull { it.id == st.activeProfileId } ?: st.profiles.firstOrNull()
+        val profName = activeProf?.name?.trim().orEmpty().ifBlank { "Parrot Android" }
+        val acc = st.remoteAccount.trim().ifBlank { activeProf?.email?.trim().orEmpty() }
+        val colorHex = String.format("#%06X", (0xFFFFFF and (activeProf?.avatarColorHex ?: 0xFF3A6B88).toInt()))
+        val model = android.os.Build.MODEL?.trim().orEmpty().ifBlank { "Android" }
+        return RemoteControllerProfile(
+            profileName = profName,
+            account = acc,
+            deviceName = model,
+            avatar = activeProf?.effectiveAvatar.orEmpty(),
+            avatarColorHex = colorHex,
+            localIp = ParrotRemoteClient.getLocalIpv4()
+        )
     }
 
     fun createProfile(name: String, colorHex: Long = 0xFF3A6B88) {
@@ -3192,10 +3285,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun connectRemoteDevice(device: RemoteDesktopDevice, pin: String = "") {
-        val acc = _uiState.value.remoteAccount
         viewModelScope.launch(Dispatchers.IO) {
-            val st = ParrotRemoteClient.fetchStatus(device, acc, pin)
+            val controller = currentRemoteControllerProfile()
+            val st = ParrotRemoteClient.fetchStatus(device, controller, pin)
             if (st.ok) {
+                ParrotRemoteClient.sendConnect(device, controller, pin)
                 _uiState.update {
                     it.copy(
                         connectedRemoteDevice = device,
@@ -3222,6 +3316,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnectRemoteDevice() {
+        val prevDev = _uiState.value.connectedRemoteDevice
+        val prevPin = _uiState.value.remotePin
+        if (prevDev != null) {
+            val controller = currentRemoteControllerProfile()
+            viewModelScope.launch(Dispatchers.IO) {
+                ParrotRemoteClient.sendDisconnect(prevDev, controller, prevPin)
+            }
+        }
         remotePollJob?.cancel()
         remotePollJob = null
         lastRemoteThumbUrl = ""
@@ -3242,7 +3344,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val cur = _uiState.value
                 val dev = cur.connectedRemoteDevice ?: break
                 if (cur.activeOverlay == BrowserOverlay.REMOTE) {
-                    val st = ParrotRemoteClient.fetchStatus(dev, cur.remoteAccount, cur.remotePin)
+                    val st = ParrotRemoteClient.fetchStatus(dev, currentRemoteControllerProfile(), cur.remotePin)
                     if (st.ok) {
                         val mergedResults = if (st.searchResults.isNotEmpty()) st.searchResults else cur.remoteStatus.searchResults
                         _uiState.update { it.copy(remoteStatus = st.copy(searchResults = mergedResults)) }
@@ -3273,7 +3375,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 put("action", action)
                 extras.forEach { (k, v) -> put(k, v) }
             }
-            ParrotRemoteClient.sendCommand(dev, cur.remoteAccount, cur.remotePin, payload)
+            ParrotRemoteClient.sendCommand(dev, currentRemoteControllerProfile(), cur.remotePin, payload)
         }
     }
 
@@ -3281,13 +3383,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val cur = _uiState.value
         val dev = cur.connectedRemoteDevice ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            val controller = currentRemoteControllerProfile()
             val payload = JSONObject().apply {
                 put("action", action)
                 extras.forEach { (k, v) -> put(k, v) }
             }
-            ParrotRemoteClient.sendCommand(dev, cur.remoteAccount, cur.remotePin, payload)
+            ParrotRemoteClient.sendCommand(dev, controller, cur.remotePin, payload)
             delay(250L)
-            val st = ParrotRemoteClient.fetchStatus(dev, cur.remoteAccount, cur.remotePin)
+            val st = ParrotRemoteClient.fetchStatus(dev, controller, cur.remotePin)
             if (st.ok) {
                 val mergedResults = if (st.searchResults.isNotEmpty()) st.searchResults else _uiState.value.remoteStatus.searchResults
                 _uiState.update { it.copy(remoteStatus = st.copy(searchResults = mergedResults)) }
@@ -3305,7 +3408,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val resp = ParrotRemoteClient.sendCommand(
                 dev,
-                cur.remoteAccount,
+                currentRemoteControllerProfile(),
                 cur.remotePin,
                 JSONObject().apply {
                     put("action", "search")

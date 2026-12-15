@@ -274,6 +274,9 @@ fun createConfiguredWebView(
                 if (isExtensionStoreUrl(u)) {
                     injectExtensionStoreInstaller(view, u)
                 }
+                if (u.contains("google.com") || u.contains("youtube.com")) {
+                    injectGoogleProfileDetector(view)
+                }
                 injectExtensions(view, viewModel, u, "document_idle")
             }
         }
@@ -364,6 +367,31 @@ fun desktopUserAgentFor(url: String, defaultUa: String, isDesktop: Boolean): Str
         isDesktop -> UserAgentProfile.EDGE_DESKTOP.ua
         else -> defaultUa
     }
+}
+
+private fun injectGoogleProfileDetector(webView: WebView?) {
+    if (webView == null) return
+    val js = """
+        (function(){
+          try {
+            if (!window.ParrotStoreBridge || !window.ParrotStoreBridge.reportGoogleProfile) return;
+            function scan(){
+              var img = document.querySelector('a[aria-label*="Google"] img[src*="googleusercontent.com"], button[aria-label*="cuenta"] img[src*="googleusercontent.com"], button[aria-label*="Account"] img[src*="googleusercontent.com"], img.gb_O[src*="googleusercontent.com"], img#img[src*="googleusercontent.com"]');
+              if (!img || !img.src) return;
+              var label = (img.closest('a,button') && img.closest('a,button').getAttribute('aria-label')) || '';
+              var emailMatch = label.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+              var email = emailMatch ? emailMatch[0] : '';
+              var name = '';
+              var mName = label.match(/:\s*([^\n(]+)/);
+              if (mName) name = mName[1].trim();
+              window.ParrotStoreBridge.reportGoogleProfile(name, email, img.src);
+            }
+            setTimeout(scan, 1200);
+            setTimeout(scan, 3500);
+          } catch(e){}
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
 }
 
 private fun injectExtensionStoreInstaller(webView: WebView?, url: String) {

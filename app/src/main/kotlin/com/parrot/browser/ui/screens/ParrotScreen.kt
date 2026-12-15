@@ -90,6 +90,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -119,12 +120,14 @@ import com.parrot.browser.DownloadCategory
 import com.parrot.browser.DownloadEntry
 import com.parrot.browser.DownloadStatus
 import com.parrot.browser.ExtensionPopupWebView
+import com.parrot.browser.ParrotRemoteClient
 import com.parrot.browser.ParrotWebViewHost
 import com.parrot.browser.R
 import com.parrot.browser.SavedCredential
 import com.parrot.browser.SearchEngine
 import com.parrot.browser.ThemeMode
 import com.parrot.browser.UserAgentProfile
+import com.parrot.browser.UserProfile
 import com.parrot.browser.ui.icons.VectorIcons
 import com.parrot.browser.ui.theme.LocalParrotColors
 
@@ -3896,6 +3899,13 @@ private fun SettingsOverlay(
     val colors = LocalParrotColors.current
     val context = LocalContext.current
     var section by remember { mutableStateOf(SettingsSection.HUB) }
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setActiveProfileAvatarFromUri(uri)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
         ChromeSubScreenHeader(
@@ -4121,15 +4131,7 @@ private fun SettingsOverlay(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(Color(prof.avatarColorHex)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(prof.name.take(1).uppercase(), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        }
+                                        ProfileAvatarCircle(profile = prof, sizeDp = 36)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = if (isActive) "${prof.name} (Activo)" else prof.name,
@@ -4138,15 +4140,54 @@ private fun SettingsOverlay(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
-                                                text = if (prof.syncEnabled) "Sincronizado" else "Perfil local",
+                                                text = when {
+                                                    prof.avatarDataUrl.isNotBlank() -> "Foto personalizada · ${prof.email.ifBlank { if (prof.syncEnabled) "Sincronizado" else "Perfil local" }}"
+                                                    prof.googleAvatarUrl.isNotBlank() -> "Foto de Google · ${prof.email.ifBlank { "Cuenta Google" }}"
+                                                    prof.email.isNotBlank() -> prof.email
+                                                    prof.syncEnabled -> "Sincronizado"
+                                                    else -> "Perfil local"
+                                                },
                                                 color = colors.textSecondary,
-                                                fontSize = 11.5.sp
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isActive) {
+                                            FlatButton(
+                                                text = "Foto",
+                                                icon = VectorIcons.UserAccount,
+                                                bg = colors.surface,
+                                                fg = colors.primary,
+                                                onClick = { avatarPickerLauncher.launch("image/*") }
                                             )
                                         }
                                         if (state.profiles.size > 1) {
                                             SmallSquareIcon(VectorIcons.TrashBin, colors.dangerSoft, colors.danger) {
                                                 viewModel.deleteProfile(prof.id)
                                             }
+                                        }
+                                    }
+                                }
+                                val activeProfForPhoto = state.profiles.firstOrNull { it.id == state.activeProfileId }
+                                if (activeProfForPhoto != null) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        FlatButton(
+                                            modifier = Modifier.weight(1f),
+                                            text = "Cambiar foto de perfil",
+                                            icon = VectorIcons.UserAccount,
+                                            bg = colors.primarySoft,
+                                            fg = colors.primary,
+                                            onClick = { avatarPickerLauncher.launch("image/*") }
+                                        )
+                                        if (activeProfForPhoto.avatarDataUrl.isNotBlank()) {
+                                            FlatButton(
+                                                text = "Quitar",
+                                                icon = VectorIcons.TrashBin,
+                                                bg = colors.dangerSoft,
+                                                fg = colors.danger,
+                                                onClick = { viewModel.clearActiveProfileCustomAvatar() }
+                                            )
                                         }
                                     }
                                 }
@@ -4184,6 +4225,43 @@ private fun SettingsOverlay(
                                     checked = state.remoteControlEnabled,
                                     onCheckedChange = viewModel::setRemoteControlEnabled
                                 )
+                                val remoteProf = state.profiles.firstOrNull { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
+                                if (remoteProf != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(colors.surfaceMuted)
+                                            .padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        ProfileAvatarCircle(profile = remoteProf, sizeDp = 42)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = remoteProf.name,
+                                                color = colors.textPrimary,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Se mostrará en el notch de Parrot Desktop al conectar",
+                                                color = colors.textSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 2
+                                            )
+                                        }
+                                        FlatButton(
+                                            text = "Foto",
+                                            icon = VectorIcons.UserAccount,
+                                            bg = colors.primarySoft,
+                                            fg = colors.primary,
+                                            onClick = { avatarPickerLauncher.launch("image/*") }
+                                        )
+                                    }
+                                }
                                 if (state.remoteControlEnabled) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Box(
@@ -5124,6 +5202,52 @@ private fun formatRemoteTime(sec: Double): String {
 }
 
 @Composable
+private fun ProfileAvatarCircle(profile: UserProfile, sizeDp: Int = 36) {
+    val customBitmap = remember(profile.avatarDataUrl) {
+        if (profile.avatarDataUrl.startsWith("data:image")) {
+            runCatching {
+                val b64 = profile.avatarDataUrl.substringAfter("base64,")
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        } else null
+    }
+    var remoteBitmap by remember(profile.googleAvatarUrl) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(profile.googleAvatarUrl, customBitmap) {
+        if (customBitmap == null && profile.googleAvatarUrl.startsWith("http")) {
+            val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ParrotRemoteClient.downloadThumbnail(profile.googleAvatarUrl)
+            }
+            if (bmp != null) remoteBitmap = bmp.asImageBitmap()
+        }
+    }
+    val img = customBitmap ?: remoteBitmap
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape((sizeDp / 2).dp))
+            .background(Color(profile.avatarColorHex)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = profile.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = profile.name.take(1).uppercase().ifBlank { "P" },
+                color = Color.White,
+                fontSize = (sizeDp * 0.42f).sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
 private fun RemoteControlOverlay(
     state: BrowserUiState,
     viewModel: BrowserViewModel,
@@ -5705,7 +5829,7 @@ private fun RemoteControlOverlay(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(colors.surface)
                                 .clickable {
-                                    viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url))
+                                    viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url, "title" to res.title))
                                 }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -5757,7 +5881,7 @@ private fun RemoteControlOverlay(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(colors.primarySoft)
                                     .clickable {
-                                        viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url))
+                                        viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url, "title" to res.title))
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
