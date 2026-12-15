@@ -205,6 +205,9 @@ fun createConfiguredWebView(
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
+                if (viewModel.handleUrlForInstalledApps(u)) {
+                    return true
+                }
                 if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("about:")) {
                     if (view != null && isExtensionStoreUrl(u)) {
                         view.settings.userAgentString = desktopUserAgentFor(
@@ -220,6 +223,10 @@ fun createConfiguredWebView(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val u = url ?: return
+                if (viewModel.handleUrlForInstalledApps(u)) {
+                    view?.stopLoading()
+                    return
+                }
                 if (view != null && isExtensionStoreUrl(u)) {
                     view.settings.userAgentString = desktopUserAgentFor(
                         url = u,

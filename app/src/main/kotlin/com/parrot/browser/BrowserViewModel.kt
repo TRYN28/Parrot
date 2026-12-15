@@ -132,7 +132,8 @@ data class BrowserUiState(
     val remoteStatus: RemotePlayerStatus = RemotePlayerStatus(),
     val remoteThumbBitmap: ImageBitmap? = null,
     val remoteSearching: Boolean = false,
-    val longPressTarget: LongPressContextTarget? = null
+    val longPressTarget: LongPressContextTarget? = null,
+    val externalAppPrompt: ExternalAppPrompt? = null
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -174,6 +175,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var ttsReady: Boolean = false
     private var remotePollJob: Job? = null
     private var lastRemoteThumbUrl: String = ""
+    private val dismissedExternalAppHosts = mutableSetOf<String>()
+    private val cachedBrowserPackages: Set<String> by lazy {
+        val pm = getApplication<Application>().packageManager
+        val dummy = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com"))
+        pm.queryIntentActivities(dummy, PackageManager.MATCH_DEFAULT_ONLY)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+    }
 
     init {
         installBundledAdDockIfNeeded(application)
@@ -1685,6 +1694,169 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setLongPressTarget(target: LongPressContextTarget?) {
         _uiState.update { it.copy(longPressTarget = target) }
+    }
+
+    // ==================== INSTALLED APP DEEP-LINK & PLAY STORE DETECTION ====================
+    fun isPlayStoreAutoOpenUrl(url: String): Boolean {
+        val low = url.lowercase()
+        if (low.startsWith("market://")) return true
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (host != "play.google.com") return false
+        val path = uri.path?.lowercase().orEmpty()
+        // Keep account/settings/billing pages inside Parrot browser
+        val excludedPaths = listOf(
+            "/store/account",
+            "/store/paymentmethods",
+            "/store/myplayactivity",
+            "/settings",
+            "/wishlist",
+            "/library",
+            "/redeem"
+        )
+        if (excludedPaths.any { path.startsWith(it) }) return false
+        return path.isEmpty() || path == "/" || path.startsWith("/store")
+    }
+
+    fun tryOpenInPlayStore(url: String): Boolean {
+        val ctx = getApplication<Application>()
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.android.vending")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                ctx.startActivity(intent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun handleUrlForInstalledApps(url: String): Boolean {
+        if (url.isBlank() || url.startsWith("parrot://") || url.startsWith("about:")) return false
+
+        // 1. Auto-open Google Play Store immediately for store URLs (except account/settings)
+        if (isPlayStoreAutoOpenUrl(url)) {
+            if (tryOpenInPlayStore(url)) {
+                _uiState.update { it.copy(externalAppPrompt = null) }
+                return true
+            }
+            return false
+        }
+
+        // 2. Handle intent:// links safely
+        if (url.startsWith("intent://")) {
+            val ctx = getApplication<Application>()
+            val parsed = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull()
+            if (parsed != null) {
+                val pkg = parsed.`package`
+                if (pkg == "com.android.vending") {
+                    runCatching {
+                        parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(parsed)
+                    }
+                    return true
+                }
+                val resolved = parsed.resolveActivity(ctx.packageManager)
+                if (resolved != null && resolved.packageName != ctx.packageName) {
+                    val label = runCatching {
+                        val ai = ctx.packageManager.getApplicationInfo(resolved.packageName, 0)
+                        ctx.packageManager.getApplicationLabel(ai).toString()
+                    }.getOrDefault(resolved.packageName)
+                    val fallback = parsed.getStringExtra("browser_fallback_url")
+                    _uiState.update {
+                        it.copy(
+                            externalAppPrompt = ExternalAppPrompt(
+                                appName = label,
+                                packageName = resolved.packageName,
+                                url = url,
+                                host = resolved.packageName
+                            )
+                        )
+                    }
+                    if (!fallback.isNullOrBlank()) {
+                        navigateActiveTab(fallback)
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+
+        // 3. Detect ANY installed non-browser native app registered for this https/http URL
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+            val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase().orEmpty()
+            if (host.isBlank() || host in dismissedExternalAppHosts) return false
+            // Never nag on OAuth login or search engine pages
+            if (host.contains("accounts.google") || host.contains("login.live") || host.contains("login.microsoftonline")) {
+                return false
+            }
+            val ctx = getApplication<Application>()
+            val pm = ctx.packageManager
+            val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+            val candidates = runCatching {
+                pm.queryIntentActivities(viewIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }.getOrDefault(emptyList())
+            val nativeApp = candidates.firstOrNull { ri ->
+                val pkg = ri.activityInfo?.packageName ?: return@firstOrNull false
+                pkg != ctx.packageName && pkg !in cachedBrowserPackages && pkg != "com.android.vending"
+            }
+            if (nativeApp != null) {
+                val pkg = nativeApp.activityInfo.packageName
+                val label = runCatching {
+                    nativeApp.loadLabel(pm).toString().takeIf { it.isNotBlank() }
+                }.getOrNull() ?: pkg
+                _uiState.update {
+                    it.copy(
+                        externalAppPrompt = ExternalAppPrompt(
+                            appName = label,
+                            packageName = pkg,
+                            url = url,
+                            host = host
+                        )
+                    )
+                }
+            } else {
+                // Clear stale prompt when navigating to a regular website
+                val curPrompt = _uiState.value.externalAppPrompt
+                if (curPrompt != null && curPrompt.host != host) {
+                    _uiState.update { it.copy(externalAppPrompt = null) }
+                }
+            }
+        }
+        return false
+    }
+
+    fun confirmOpenExternalApp() {
+        val prompt = _uiState.value.externalAppPrompt ?: return
+        val ctx = getApplication<Application>()
+        _uiState.update { it.copy(externalAppPrompt = null) }
+        runCatching {
+            val intent = if (prompt.url.startsWith("intent://")) {
+                Intent.parseUri(prompt.url, Intent.URI_INTENT_SCHEME).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, Uri.parse(prompt.url)).apply {
+                    setPackage(prompt.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            ctx.startActivity(intent)
+        }.onFailure {
+            _uiState.update { it.copy(statusMessage = "No se pudo abrir ${prompt.appName}.") }
+        }
+    }
+
+    fun dismissExternalAppPrompt() {
+        val prompt = _uiState.value.externalAppPrompt
+        if (prompt != null) {
+            dismissedExternalAppHosts.add(prompt.host)
+        }
+        _uiState.update { it.copy(externalAppPrompt = null) }
     }
 
     fun cleanTrackingUrl(rawUrl: String): String = runCatching {

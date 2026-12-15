@@ -180,6 +180,13 @@ data class LongPressContextTarget(
     val isImage: Boolean = false
 )
 
+data class ExternalAppPrompt(
+    val appName: String,
+    val packageName: String,
+    val url: String,
+    val host: String
+)
+
 data class ReaderArticle(
     val title: String,
     val content: String,

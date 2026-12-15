@@ -677,6 +677,46 @@ fun ParrotBrowserScreen(
                 }
             }
 
+            val extPrompt = state.externalAppPrompt
+            if (extPrompt != null && state.activeOverlay == BrowserOverlay.NONE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.primarySoft)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(VectorIcons.ShareIcon, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "¿Abrir en ${extPrompt.appName}?",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Tienes esta app instalada en tu dispositivo",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                    FlatButton(
+                        text = "Abrir",
+                        icon = VectorIcons.CheckMark,
+                        bg = colors.primary,
+                        fg = colors.onPrimary,
+                        onClick = { viewModel.confirmOpenExternalApp() }
+                    )
+                    SmallSquareIcon(VectorIcons.CloseIcon, colors.surface, colors.textSecondary) {
+                        viewModel.dismissExternalAppPrompt()
+                    }
+                }
+            }
+
             if (!state.isDefaultBrowser && !state.defaultBrowserPromptDismissed && state.availableUpdate == null && state.activeOverlay == BrowserOverlay.NONE) {
                 Row(
                     modifier = Modifier
