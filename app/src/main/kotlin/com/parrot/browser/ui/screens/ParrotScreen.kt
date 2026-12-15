@@ -5505,18 +5505,33 @@ private fun RemoteControlOverlay(
                     }
                 }
 
-                // 3. Search Results List (tap to play directly on Desktop)
+                // 3. Search Results List (real thumbnails, duration badge, title, channel & Play button)
+                if (state.remoteSearching) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
+                                .padding(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Buscando resultados en YouTube...", color = colors.textSecondary, fontSize = 13.sp)
+                        }
+                    }
+                }
                 if (st.searchResults.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Resultados de búsqueda (${st.searchResults.size})",
+                            text = "Resultados de YouTube (${st.searchResults.size})",
                             color = colors.textPrimary,
-                            fontSize = 14.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
                     items(st.searchResults, key = { it.videoId }) { res ->
+                        val resThumb = state.remoteResultThumbs[res.videoId]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -5525,30 +5540,62 @@ private fun RemoteControlOverlay(
                                 .clickable {
                                     viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url))
                                 }
-                                .padding(12.dp),
+                                .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(width = 108.dp, height = 62.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.primarySoft),
+                                    .background(colors.surfaceMuted),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(VectorIcons.Headphones, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                                if (resThumb != null) {
+                                    Image(
+                                        bitmap = resThumb,
+                                        contentDescription = res.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(VectorIcons.Headphones, null, tint = colors.textSecondary, modifier = Modifier.size(22.dp))
+                                }
+                                if (res.duration.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Color.Black.copy(alpha = 0.78f))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(res.duration, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(res.title, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(res.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = listOf(res.channel, res.duration).filter { it.isNotBlank() }.joinToString(" · "),
+                                    text = res.channel.ifBlank { "YouTube" },
                                     color = colors.textSecondary,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text("Reproducir", color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.primarySoft)
+                                    .clickable {
+                                        viewModel.sendRemoteCommand("open_url", mapOf("url" to res.url))
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(VectorIcons.PlayTriangle, "Reproducir", tint = colors.primary, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

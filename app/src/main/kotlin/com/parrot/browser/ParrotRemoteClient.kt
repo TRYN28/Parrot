@@ -196,4 +196,94 @@ object ParrotRemoteClient {
         conn.readTimeout = 5000
         conn.inputStream.use { BitmapFactory.decodeStream(it) }
     }.getOrNull()
+
+    fun searchYouTubeDirect(query: String): List<RemoteSearchResult> = runCatching {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val enc = java.net.URLEncoder.encode(q, "UTF-8")
+        val conn = URL("https://www.youtube.com/results?search_query=$enc").openConnection() as HttpURLConnection
+        conn.connectTimeout = 9000
+        conn.readTimeout = 9000
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        conn.setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+        conn.setRequestProperty("Cookie", "CONSENT=YES+1; SOCS=CAI")
+        val html = conn.inputStream.bufferedReader().readText()
+        val markers = listOf("var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = ")
+        var rootObj: JSONObject? = null
+        for (m in markers) {
+            val s = html.indexOf(m)
+            if (s >= 0) {
+                val rest = html.substring(s + m.length)
+                val e = rest.indexOf(";</script>")
+                if (e > 0) {
+                    rootObj = runCatching { JSONObject(rest.substring(0, e)) }.getOrNull()
+                    if (rootObj != null) break
+                }
+            }
+        }
+        val out = mutableListOf<RemoteSearchResult>()
+        val seen = mutableSetOf<String>()
+        fun walk(node: Any?) {
+            if (out.size >= 20 || node == null) return
+            when (node) {
+                is JSONObject -> {
+                    val vr = node.optJSONObject("videoRenderer")
+                    if (vr != null) {
+                        val vid = vr.optString("videoId")
+                        if (vid.length == 11 && seen.add(vid)) {
+                            val titleRuns = vr.optJSONObject("title")?.optJSONArray("runs")
+                            val title = titleRuns?.optJSONObject(0)?.optString("text")?.takeIf { it.isNotBlank() }
+                                ?: vr.optJSONObject("title")?.optString("simpleText")?.takeIf { it.isNotBlank() }
+                                ?: "Video"
+                            val chRuns = vr.optJSONObject("ownerText")?.optJSONArray("runs")
+                                ?: vr.optJSONObject("longBylineText")?.optJSONArray("runs")
+                            val channel = chRuns?.optJSONObject(0)?.optString("text")?.takeIf { it.isNotBlank() } ?: "YouTube"
+                            val duration = vr.optJSONObject("lengthText")?.optString("simpleText").orEmpty()
+                            out.add(
+                                RemoteSearchResult(
+                                    videoId = vid,
+                                    title = title,
+                                    channel = channel,
+                                    duration = duration,
+                                    thumbnail = "https://i.ytimg.com/vi/$vid/mqdefault.jpg",
+                                    url = "https://www.youtube.com/watch?v=$vid"
+                                )
+                            )
+                        }
+                    }
+                    val lm = node.optJSONObject("lockupViewModel")
+                    if (lm != null) {
+                        val vid = lm.optString("contentId")
+                        if (vid.length == 11 && seen.add(vid)) {
+                            val meta = lm.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                            val title = meta?.optJSONObject("title")?.optString("content")?.takeIf { it.isNotBlank() } ?: "Video"
+                            val rows = meta?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")?.optJSONArray("metadataRows")
+                            val channel = rows?.optJSONObject(0)?.optJSONArray("metadataParts")?.optJSONObject(0)?.optJSONObject("text")?.optString("content")?.takeIf { it.isNotBlank() } ?: "YouTube"
+                            out.add(
+                                RemoteSearchResult(
+                                    videoId = vid,
+                                    title = title,
+                                    channel = channel,
+                                    duration = "",
+                                    thumbnail = "https://i.ytimg.com/vi/$vid/mqdefault.jpg",
+                                    url = "https://www.youtube.com/watch?v=$vid"
+                                )
+                            )
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        walk(node.opt(keys.next()))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        walk(node.opt(i))
+                    }
+                }
+            }
+        }
+        walk(rootObj)
+        out
+    }.getOrDefault(emptyList())
 }

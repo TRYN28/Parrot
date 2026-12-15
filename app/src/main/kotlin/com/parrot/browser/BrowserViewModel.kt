@@ -131,6 +131,7 @@ data class BrowserUiState(
     val remotePinPromptDevice: RemoteDesktopDevice? = null,
     val remoteStatus: RemotePlayerStatus = RemotePlayerStatus(),
     val remoteThumbBitmap: ImageBitmap? = null,
+    val remoteResultThumbs: Map<String, ImageBitmap> = emptyMap(),
     val remoteSearching: Boolean = false,
     val longPressTarget: LongPressContextTarget? = null,
     val externalAppPrompt: ExternalAppPrompt? = null
@@ -3304,7 +3305,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             )
             val arr = resp?.optJSONArray("results") ?: JSONArray()
-            val results = (0 until arr.length()).map { i ->
+            var results = (0 until arr.length()).map { i ->
                 val r = arr.getJSONObject(i)
                 RemoteSearchResult(
                     videoId = r.optString("video_id"),
@@ -3315,11 +3316,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     url = r.optString("url")
                 )
             }
+            if (results.isEmpty()) {
+                results = ParrotRemoteClient.searchYouTubeDirect(q)
+            }
             _uiState.update {
                 it.copy(
                     remoteSearching = false,
-                    remoteStatus = it.remoteStatus.copy(searchResults = results)
+                    remoteStatus = it.remoteStatus.copy(searchResults = results),
+                    statusMessage = if (results.isEmpty()) "No se encontraron resultados para \"$q\"." else null
                 )
+            }
+            loadRemoteResultThumbnails(results)
+        }
+    }
+
+    private fun loadRemoteResultThumbnails(results: List<RemoteSearchResult>) {
+        results.take(20).forEach { item ->
+            if (item.videoId.isBlank() || _uiState.value.remoteResultThumbs.containsKey(item.videoId)) return@forEach
+            viewModelScope.launch(Dispatchers.IO) {
+                val thumbUrl = item.thumbnail.ifBlank { "https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg" }
+                val bmp = ParrotRemoteClient.downloadThumbnail(thumbUrl)
+                if (bmp != null) {
+                    val img = bmp.asImageBitmap()
+                    _uiState.update { st ->
+                        st.copy(remoteResultThumbs = st.remoteResultThumbs + (item.videoId to img))
+                    }
+                }
             }
         }
     }
