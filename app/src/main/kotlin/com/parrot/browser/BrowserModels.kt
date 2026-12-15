@@ -172,7 +172,8 @@ data class ActiveDownloadState(
     val sizeText: String = "",
     val localPath: String = "",
     val mimeType: String = "",
-    val isCompleted: Boolean = false
+    val isCompleted: Boolean = false,
+    val isPaused: Boolean = false
 )
 
 data class LongPressContextTarget(

@@ -1166,7 +1166,11 @@ fun ParrotBrowserScreen(
                                         )
                                     }
                                     Text(
-                                        text = if (popupDl.isCompleted) "Descarga completada" else "Descargando (${popupDl.pct}%)",
+                                        text = when {
+                                            popupDl.isCompleted -> "Descarga completada"
+                                            popupDl.isPaused -> "En pausa (${popupDl.pct}%)"
+                                            else -> "Descargando (${popupDl.pct}%)"
+                                        },
                                         color = colors.textPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
@@ -1221,6 +1225,24 @@ fun ParrotBrowserScreen(
                                                 .clip(RoundedCornerShape(3.dp))
                                                 .background(if (popupDl.isCompleted) Color(0xFF288E56) else colors.primary)
                                         )
+                                    }
+                                }
+                                if (!popupDl.isCompleted && popupDl.id.isNotBlank()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        SmallSquareIcon(
+                                            icon = if (popupDl.isPaused) VectorIcons.PlayTriangle else VectorIcons.PauseBars,
+                                            bg = colors.surface,
+                                            tint = colors.primary
+                                        ) {
+                                            viewModel.togglePauseDownload(popupDl.id)
+                                        }
+                                        SmallSquareIcon(
+                                            icon = VectorIcons.CloseIcon,
+                                            bg = colors.dangerSoft,
+                                            tint = colors.danger
+                                        ) {
+                                            viewModel.cancelDownload(popupDl.id)
+                                        }
                                     }
                                 }
                             }

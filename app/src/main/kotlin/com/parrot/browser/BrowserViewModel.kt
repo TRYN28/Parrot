@@ -175,6 +175,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var ttsReady: Boolean = false
     private var remotePollJob: Job? = null
     private var lastRemoteThumbUrl: String = ""
+    private val pausedDownloadIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val cancelledDownloadIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val dismissedExternalAppHosts = mutableSetOf<String>()
     private val cachedBrowserPackages: Set<String> by lazy {
         val pm = getApplication<Application>().packageManager
@@ -1314,39 +1316,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val resolvedMime = mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: guessMimeFromFileName(cleanName)
         val entryId = "dl-${System.currentTimeMillis()}"
+        pausedDownloadIds.remove(entryId)
+        cancelledDownloadIds.remove(entryId)
 
-        val req = runCatching {
-            val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
-            DownloadManager.Request(Uri.parse(url)).apply {
-                if (resolvedMime.isNotBlank()) setMimeType(resolvedMime)
-                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
-                if (cookies.isNotBlank()) addRequestHeader("Cookie", cookies)
-                setTitle(cleanName)
-                setDescription("Descargando con Parrot")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, cleanName)
+        val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        runCatching { dlDir.mkdirs() }
+        var outFile = File(dlDir, cleanName)
+        if (outFile.exists()) {
+            val base = cleanName.substringBeforeLast('.', cleanName)
+            val ext = cleanName.substringAfterLast('.', "").takeIf { it.isNotBlank() && it != base }
+            var idx = 1
+            while (outFile.exists() && idx < 50) {
+                outFile = File(dlDir, if (ext != null) "$base ($idx).$ext" else "$base ($idx)")
+                idx++
             }
-        }.getOrNull()
-
-        if (req == null) {
-            _uiState.update { it.copy(statusMessage = "No se pudo iniciar la descarga de este enlace.") }
-            return
         }
-
-        val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val sysId = runCatching { dm.enqueue(req) }.getOrElse { err ->
-            _uiState.update { it.copy(statusMessage = "Error al iniciar descarga: ${err.message}") }
-            return
-        }
-
-        val targetPath = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            cleanName
-        ).absolutePath
+        val finalName = outFile.name
+        val targetPath = outFile.absolutePath
 
         val initialEntry = DownloadEntry(
             id = entryId,
-            fileName = cleanName,
+            fileName = finalName,
             url = url,
             timestamp = System.currentTimeMillis(),
             localPath = targetPath,
@@ -1354,8 +1344,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             progressPct = 1,
             speedText = "Conectando...",
             etaText = "",
-            status = DownloadStatus.DOWNLOADING,
-            systemDownloadId = sysId
+            status = DownloadStatus.DOWNLOADING
         )
 
         _uiState.update { st ->
@@ -1364,145 +1353,183 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             st.copy(
                 downloads = next,
                 activeDownload = ActiveDownloadState(
-                    id = entryId,
-                    fileName = cleanName,
+                    fileName = finalName,
                     pct = 1,
-                    detail = "Iniciando descarga...",
+                    detail = "Conectando...",
+                    id = entryId,
                     speedText = "Conectando...",
                     localPath = targetPath,
                     mimeType = resolvedMime,
-                    isCompleted = false
+                    isCompleted = false,
+                    isPaused = false
                 ),
                 activeDownloadPopupVisible = true
             )
         }
 
-        // Real-time progress, speed & ETA monitor coroutine
+        // Direct streaming downloader with REAL Pause/Resume, Cancel, Speed & ETA
         viewModelScope.launch(Dispatchers.IO) {
-            var lastBytes = 0L
-            var lastTime = System.currentTimeMillis()
-            var finished = false
-            while (!finished) {
-                delay(350L)
-                val q = DownloadManager.Query().setFilterById(sysId)
-                val cursor = runCatching { dm.query(q) }.getOrNull()
-                if (cursor == null) break
-                cursor.use { c ->
-                    if (!c.moveToFirst()) {
-                        finished = true
-                        return@use
-                    }
-                    val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                    val dlIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                    val totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                    val uriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+            val outcome = runCatching {
+                val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
+                    else setRequestProperty("User-Agent", UserAgentProfile.CHROME_MOBILE.ua)
+                    if (cookies.isNotBlank()) setRequestProperty("Cookie", cookies)
+                }
+                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                val totBytes = conn.contentLengthLong.coerceAtLeast(0L)
+                var dlBytes = 0L
+                var lastBytes = 0L
+                var lastTime = System.currentTimeMillis()
+                val buf = ByteArray(32_768)
+                var cancelled = false
 
-                    val dmStatus = if (statusIdx >= 0) c.getInt(statusIdx) else DownloadManager.STATUS_RUNNING
-                    val dlBytes = if (dlIdx >= 0) c.getLong(dlIdx).coerceAtLeast(0L) else 0L
-                    val totBytes = if (totIdx >= 0) c.getLong(totIdx).coerceAtLeast(0L) else 0L
-                    val localUriStr = if (uriIdx >= 0) c.getString(uriIdx).orEmpty() else ""
-                    val resolvedPath = if (localUriStr.startsWith("file://")) {
-                        runCatching { Uri.parse(localUriStr).path.orEmpty() }.getOrDefault(targetPath)
-                    } else targetPath
+                conn.inputStream.use { input ->
+                    outFile.outputStream().use { output ->
+                        while (true) {
+                            if (cancelledDownloadIds.contains(entryId)) {
+                                cancelled = true
+                                break
+                            }
+                            while (pausedDownloadIds.contains(entryId)) {
+                                if (cancelledDownloadIds.contains(entryId)) {
+                                    cancelled = true
+                                    break
+                                }
+                                delay(180L)
+                            }
+                            if (cancelled) break
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            dlBytes += read
 
-                    val now = System.currentTimeMillis()
-                    val dtSec = ((now - lastTime).coerceAtLeast(100L)) / 1000.0
-                    val bytesPerSec = if (dlBytes >= lastBytes) ((dlBytes - lastBytes) / dtSec).toLong() else 0L
-                    lastBytes = dlBytes
-                    lastTime = now
+                            val now = System.currentTimeMillis()
+                            if (now - lastTime >= 260L) {
+                                val dtSec = ((now - lastTime).coerceAtLeast(100L)) / 1000.0
+                                val bps = ((dlBytes - lastBytes).coerceAtLeast(0L) / dtSec).toLong()
+                                lastBytes = dlBytes
+                                lastTime = now
+                                val pct = if (totBytes > 0L) ((dlBytes * 100L) / totBytes).toInt().coerceIn(1, 99)
+                                else ((_uiState.value.activeDownload?.pct ?: 5) + 3).coerceAtMost(92)
+                                val speedStr = if (bps > 0L) formatSpeed(bps) else "Descargando..."
+                                val sizeStr = if (totBytes > 0L) "${formatBytes(dlBytes)} de ${formatBytes(totBytes)}" else formatBytes(dlBytes)
+                                val etaStr = if (totBytes > dlBytes && bps > 0L) formatEta((totBytes - dlBytes) / bps) else ""
+                                val detailLine = listOf(speedStr, sizeStr, etaStr).filter { it.isNotBlank() }.joinToString(" · ")
 
-                    val pct = when {
-                        dmStatus == DownloadManager.STATUS_SUCCESSFUL -> 100
-                        totBytes > 0L -> ((dlBytes * 100L) / totBytes).toInt().coerceIn(1, 99)
-                        else -> ((_uiState.value.activeDownload?.pct ?: 5) + 3).coerceAtMost(92)
-                    }
-                    val speedStr = if (bytesPerSec > 0L) formatSpeed(bytesPerSec) else "Descargando..."
-                    val sizeStr = if (totBytes > 0L) "${formatBytes(dlBytes)} de ${formatBytes(totBytes)}" else formatBytes(dlBytes)
-                    val etaStr = if (totBytes > dlBytes && bytesPerSec > 0L) {
-                        formatEta((totBytes - dlBytes) / bytesPerSec)
-                    } else ""
-                    val detailLine = listOf(speedStr, sizeStr, etaStr).filter { it.isNotBlank() }.joinToString(" · ")
-
-                    when (dmStatus) {
-                        DownloadManager.STATUS_SUCCESSFUL -> {
-                            finished = true
-                            val finalSize = if (totBytes > 0L) totBytes else runCatching { File(resolvedPath).length() }.getOrDefault(dlBytes)
-                            updateDownloadEntry(entryId) { e ->
-                                e.copy(
-                                    localPath = resolvedPath,
-                                    totalBytes = finalSize,
-                                    downloadedBytes = finalSize,
-                                    progressPct = 100,
-                                    speedText = "",
-                                    etaText = "",
-                                    status = DownloadStatus.COMPLETED
-                                )
-                            }
-                            _uiState.update { st ->
-                                st.copy(
-                                    activeDownload = ActiveDownloadState(
-                                        id = entryId,
-                                        fileName = cleanName,
-                                        pct = 100,
-                                        detail = "Completado · ${formatBytes(finalSize)}",
-                                        sizeText = formatBytes(finalSize),
-                                        localPath = resolvedPath,
-                                        mimeType = resolvedMime,
-                                        isCompleted = true
-                                    ),
-                                    activeDownloadPopupVisible = true
-                                )
-                            }
-                            delay(10_000L)
-                            if (_uiState.value.activeDownload?.id == entryId) {
-                                _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
-                            }
-                        }
-                        DownloadManager.STATUS_FAILED -> {
-                            finished = true
-                            updateDownloadEntry(entryId) { e ->
-                                e.copy(status = DownloadStatus.FAILED, speedText = "", etaText = "")
-                            }
-                            _uiState.update {
-                                it.copy(
-                                    activeDownload = null,
-                                    activeDownloadPopupVisible = false,
-                                    statusMessage = "Error al descargar $cleanName"
-                                )
-                            }
-                        }
-                        else -> {
-                            updateDownloadEntry(entryId) { e ->
-                                e.copy(
-                                    localPath = resolvedPath,
-                                    totalBytes = totBytes,
-                                    downloadedBytes = dlBytes,
-                                    progressPct = pct,
-                                    speedText = speedStr,
-                                    etaText = etaStr,
-                                    status = DownloadStatus.DOWNLOADING
-                                )
-                            }
-                            _uiState.update { st ->
-                                st.copy(
-                                    activeDownload = ActiveDownloadState(
-                                        id = entryId,
-                                        fileName = cleanName,
-                                        pct = pct,
-                                        detail = detailLine.ifBlank { "Descargando..." },
+                                updateDownloadEntry(entryId) { e ->
+                                    e.copy(
+                                        totalBytes = totBytes,
+                                        downloadedBytes = dlBytes,
+                                        progressPct = pct,
                                         speedText = speedStr,
                                         etaText = etaStr,
-                                        sizeText = sizeStr,
-                                        localPath = resolvedPath,
-                                        mimeType = resolvedMime,
-                                        isCompleted = false
+                                        status = DownloadStatus.DOWNLOADING
                                     )
-                                )
+                                }
+                                _uiState.update { st ->
+                                    if (st.activeDownload?.id == entryId) {
+                                        st.copy(
+                                            activeDownload = st.activeDownload.copy(
+                                                pct = pct,
+                                                detail = detailLine.ifBlank { "Descargando..." },
+                                                speedText = speedStr,
+                                                etaText = etaStr,
+                                                sizeText = sizeStr,
+                                                isPaused = pausedDownloadIds.contains(entryId)
+                                            )
+                                        )
+                                    } else st
+                                }
                             }
                         }
                     }
                 }
+                if (cancelled) {
+                    runCatching { outFile.delete() }
+                    -1L
+                } else {
+                    runCatching {
+                        android.media.MediaScannerConnection.scanFile(ctx, arrayOf(targetPath), arrayOf(resolvedMime), null)
+                    }
+                    if (totBytes > 0L) totBytes else dlBytes
+                }
             }
+
+            outcome.onSuccess { finalSize ->
+                if (finalSize < 0L) {
+                    updateDownloadEntry(entryId) { it.copy(status = DownloadStatus.CANCELLED, speedText = "", etaText = "") }
+                    if (_uiState.value.activeDownload?.id == entryId) {
+                        _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+                    }
+                } else {
+                    updateDownloadEntry(entryId) { e ->
+                        e.copy(
+                            totalBytes = finalSize,
+                            downloadedBytes = finalSize,
+                            progressPct = 100,
+                            speedText = "",
+                            etaText = "",
+                            status = DownloadStatus.COMPLETED
+                        )
+                    }
+                    _uiState.update { st ->
+                        st.copy(
+                            activeDownload = ActiveDownloadState(
+                                fileName = finalName,
+                                pct = 100,
+                                detail = "Completado · ${formatBytes(finalSize)}",
+                                id = entryId,
+                                sizeText = formatBytes(finalSize),
+                                localPath = targetPath,
+                                mimeType = resolvedMime,
+                                isCompleted = true,
+                                isPaused = false
+                            ),
+                            activeDownloadPopupVisible = true
+                        )
+                    }
+                    delay(12_000L)
+                    if (_uiState.value.activeDownload?.id == entryId) {
+                        _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+                    }
+                }
+            }.onFailure { err ->
+                runCatching { outFile.delete() }
+                updateDownloadEntry(entryId) { it.copy(status = DownloadStatus.FAILED, speedText = "", etaText = "") }
+                _uiState.update {
+                    it.copy(
+                        activeDownload = null,
+                        activeDownloadPopupVisible = false,
+                        statusMessage = "Error al descargar $finalName: ${err.message}"
+                    )
+                }
+            }
+            pausedDownloadIds.remove(entryId)
+            cancelledDownloadIds.remove(entryId)
+        }
+    }
+
+    fun togglePauseDownload(id: String) {
+        val nowPaused = if (pausedDownloadIds.contains(id)) {
+            pausedDownloadIds.remove(id)
+            false
+        } else {
+            pausedDownloadIds.add(id)
+            true
+        }
+        _uiState.update { st ->
+            if (st.activeDownload?.id == id) {
+                st.copy(
+                    activeDownload = st.activeDownload.copy(
+                        isPaused = nowPaused,
+                        detail = if (nowPaused) "En pausa · ${st.activeDownload.sizeText}" else "Reanudando..."
+                    )
+                )
+            } else st
         }
     }
 
@@ -1515,8 +1542,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cancelDownload(id: String) {
-        val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
-        if (target.systemDownloadId > 0L) {
+        cancelledDownloadIds.add(id)
+        pausedDownloadIds.remove(id)
+        val target = _uiState.value.downloads.firstOrNull { it.id == id }
+        if (target != null && target.systemDownloadId > 0L) {
             runCatching {
                 val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 dm.remove(target.systemDownloadId)
@@ -1524,7 +1553,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         updateDownloadEntry(id) { it.copy(status = DownloadStatus.CANCELLED, speedText = "", etaText = "") }
         if (_uiState.value.activeDownload?.id == id) {
-            _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false) }
+            _uiState.update { it.copy(activeDownload = null, activeDownloadPopupVisible = false, statusMessage = "Descarga cancelada") }
         }
     }
 
