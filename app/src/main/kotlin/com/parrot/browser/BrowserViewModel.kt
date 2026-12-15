@@ -2639,26 +2639,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putString("reading_list_json", arr.toString()).apply()
     }
 
-    fun addCurrentToReadingList() {
-        val tab = _uiState.value.activeTab
-        if (!tab.url.startsWith("http")) {
-            _uiState.update { it.copy(statusMessage = "Abre una página web para guardarla en Lista de lectura.") }
+    fun addUrlToReadingList(title: String, url: String) {
+        if (!url.startsWith("http")) {
+            _uiState.update { it.copy(statusMessage = "Enlace no válido para Lista de lectura.") }
             return
         }
-        if (_uiState.value.readingList.any { it.url == tab.url }) {
+        if (_uiState.value.readingList.any { it.url == url }) {
             _uiState.update { it.copy(statusMessage = "Esta página ya está en tu Lista de lectura.") }
             return
         }
         val item = ReadingListItem(
             id = "rl-${System.currentTimeMillis()}",
-            title = tab.title.ifBlank { tab.url },
-            url = tab.url,
+            title = title.ifBlank { url },
+            url = url,
             read = false,
             timestamp = System.currentTimeMillis()
         )
         val next = listOf(item) + _uiState.value.readingList
         saveReadingList(next)
         _uiState.update { it.copy(readingList = next, statusMessage = "Guardado en Lista de lectura.") }
+    }
+
+    fun addCurrentToReadingList() {
+        val tab = _uiState.value.activeTab
+        addUrlToReadingList(tab.title, tab.url)
     }
 
     fun toggleReadingListRead(id: String) {
@@ -3001,8 +3005,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openQrForCurrentPage() {
-        val url = _uiState.value.activeTab.url.takeIf { it.startsWith("http") } ?: "https://github.com/TRYN28/Parrot"
+    fun openQrForUrl(targetUrl: String) {
+        val url = targetUrl.takeIf { it.startsWith("http") } ?: "https://github.com/TRYN28/Parrot"
         _uiState.update { it.copy(siteInfoSheetVisible = false, qrDialogUrl = url, qrBitmap = null) }
         viewModelScope.launch(Dispatchers.IO) {
             val bmp = runCatching {
@@ -3017,6 +3021,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update { it.copy(qrBitmap = bmp.asImageBitmap()) }
             }
         }
+    }
+
+    fun openQrForCurrentPage() {
+        openQrForUrl(_uiState.value.activeTab.url)
     }
 
     fun closeQrDialog() {

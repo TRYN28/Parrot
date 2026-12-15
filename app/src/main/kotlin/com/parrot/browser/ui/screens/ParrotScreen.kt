@@ -25,9 +25,11 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.parrot.browser.BrowserOverlay
+import com.parrot.browser.BrowserTab
 import com.parrot.browser.BrowserUiState
 import com.parrot.browser.BrowserViewModel
 import com.parrot.browser.DownloadCategory
@@ -893,6 +896,8 @@ fun ParrotBrowserScreen(
                     onNewTab = { viewModel.newTab() },
                     onNewIncognito = { viewModel.newTab(isIncognito = true) },
                     onReopenClosed = viewModel::reopenLastClosedTab,
+                    onOpenQr = { url -> viewModel.openQrForUrl(url) },
+                    onSaveToReadingList = { title, url -> viewModel.addUrlToReadingList(title, url) },
                     onDone = { viewModel.setOverlay(BrowserOverlay.NONE) }
                 )
                 BrowserOverlay.EXTENSIONS -> ExtensionsOverlay(
@@ -1491,6 +1496,30 @@ fun ParrotBrowserScreen(
                                 onClick = { viewModel.openQrForCurrentPage() }
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Traducir página",
+                                icon = VectorIcons.ReloadIcon,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    viewModel.setSiteInfoSheetVisible(false)
+                                    viewModel.translateActivePage()
+                                }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = if (state.isReadingAloud) "Detener voz" else "Leer en voz alta",
+                                icon = VectorIcons.Headphones,
+                                bg = if (state.isReadingAloud) colors.primarySoft else colors.surfaceMuted,
+                                fg = if (state.isReadingAloud) colors.primary else colors.textPrimary,
+                                onClick = {
+                                    viewModel.setSiteInfoSheetVisible(false)
+                                    viewModel.toggleReadAloud()
+                                }
+                            )
+                        }
                         FlatButton(
                             modifier = Modifier.fillMaxWidth(),
                             text = "Copiar enlace limpio (sin rastreadores)",
@@ -1588,6 +1617,31 @@ fun ParrotBrowserScreen(
                                         url = lpTarget.url,
                                         mimeType = if (lpTarget.isImage) "image/jpeg" else ""
                                     )
+                                    viewModel.setLongPressTarget(null)
+                                }
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Generar código QR",
+                                icon = VectorIcons.ShareIcon,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = {
+                                    val targetUrl = lpTarget.url
+                                    viewModel.setLongPressTarget(null)
+                                    viewModel.openQrForUrl(targetUrl)
+                                }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Lista de lectura",
+                                icon = VectorIcons.BookReader,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    viewModel.addUrlToReadingList(lpTarget.url, lpTarget.url)
                                     viewModel.setLongPressTarget(null)
                                 }
                             )
@@ -1938,21 +1992,6 @@ private fun ChromeOverflowMenu(
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.openReaderMode() }
         )
         ChromeMenuItem(
-            icon = VectorIcons.ReloadIcon,
-            label = "Traducir página al español",
-            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.translateActivePage() }
-        )
-        ChromeMenuItem(
-            icon = VectorIcons.Headphones,
-            label = if (state.isReadingAloud) "Detener lectura en voz alta" else "Leer en voz alta",
-            onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.NONE); viewModel.toggleReadAloud() }
-        )
-        ChromeMenuItem(
-            icon = VectorIcons.ShareIcon,
-            label = "Código QR de esta página",
-            onClick = { onDismiss(); viewModel.openQrForCurrentPage() }
-        )
-        ChromeMenuItem(
             icon = VectorIcons.DesktopMonitor,
             label = "Sitio de escritorio",
             trailingCheck = activeTab.isDesktop,
@@ -2205,6 +2244,7 @@ private fun ToolbarIconButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabsOverlay(
     state: BrowserUiState,
@@ -2217,15 +2257,19 @@ private fun TabsOverlay(
     onNewTab: () -> Unit,
     onNewIncognito: () -> Unit,
     onReopenClosed: () -> Unit,
+    onOpenQr: (String) -> Unit,
+    onSaveToReadingList: (String, String) -> Unit,
     onDone: () -> Unit
 ) {
     val colors = LocalParrotColors.current
     var tabSearch by remember { mutableStateOf("") }
+    var longPressedTab by remember { mutableStateOf<BrowserTab?>(null) }
     val filteredTabs = remember(state.tabs, tabSearch) {
         val q = tabSearch.trim().lowercase()
         if (q.isEmpty()) state.tabs
         else state.tabs.filter { it.title.lowercase().contains(q) || it.url.lowercase().contains(q) }
     }
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2330,7 +2374,10 @@ private fun TabsOverlay(
                         .height(220.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (isCurrent) colors.primarySoft else colors.surface)
-                        .clickable { onSelectTab(tab.id) }
+                        .combinedClickable(
+                            onClick = { onSelectTab(tab.id) },
+                            onLongClick = { longPressedTab = tab }
+                        )
                 ) {
                     // Chrome-style tab card header (icon + title + close button)
                     Row(
@@ -2512,6 +2559,126 @@ private fun TabsOverlay(
                 }
             }
         }
+    }
+    val ctxTab = longPressedTab
+    if (ctxTab != null) {
+        val ctxDomain = ctxTab.url.removePrefix("https://").removePrefix("http://").substringBefore("/").ifBlank { ctxTab.url }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable { longPressedTab = null },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .background(colors.surface)
+                    .clickable(enabled = false) {}
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ctxTab.title.ifBlank { ctxDomain },
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = ctxDomain,
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    SmallSquareIcon(VectorIcons.CloseIcon, colors.surfaceMuted, colors.textPrimary) {
+                        longPressedTab = null
+                    }
+                }
+                FlatButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = "Generar código QR de esta pestaña",
+                    icon = VectorIcons.ShareIcon,
+                    bg = colors.primarySoft,
+                    fg = colors.primary,
+                    onClick = {
+                        val u = ctxTab.url
+                        longPressedTab = null
+                        onOpenQr(u)
+                    }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = if (ctxTab.isPinned) "Desfijar" else "Fijar pestaña",
+                        icon = VectorIcons.BookmarkStar,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = {
+                            onTogglePin(ctxTab.id)
+                            longPressedTab = null
+                        }
+                    )
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = if (ctxTab.isMuted) "Activar audio" else "Silenciar",
+                        icon = VectorIcons.Headphones,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = {
+                            onToggleMute(ctxTab.id)
+                            longPressedTab = null
+                        }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Duplicar",
+                        icon = VectorIcons.PlusIcon,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = {
+                            onDuplicateTab(ctxTab.id)
+                            longPressedTab = null
+                        }
+                    )
+                    FlatButton(
+                        modifier = Modifier.weight(1f),
+                        text = "Lista de lectura",
+                        icon = VectorIcons.BookReader,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = {
+                            onSaveToReadingList(ctxTab.title.ifBlank { ctxDomain }, ctxTab.url)
+                            longPressedTab = null
+                        }
+                    )
+                }
+                FlatButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = "Cerrar pestaña",
+                    icon = VectorIcons.TrashBin,
+                    bg = colors.dangerSoft,
+                    fg = colors.danger,
+                    onClick = {
+                        onCloseTab(ctxTab.id)
+                        longPressedTab = null
+                    }
+                )
+            }
+        }
+    }
     }
 }
 

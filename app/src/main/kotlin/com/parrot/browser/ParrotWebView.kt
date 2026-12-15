@@ -139,6 +139,7 @@ fun createConfiguredWebView(
             )
         }
 
+        addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotStoreBridge")
         setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val lowerUrl = url.lowercase().substringBefore("?")
             if (lowerUrl.endsWith(".crx") || mimetype == "application/x-chrome-extension") {
@@ -270,6 +271,9 @@ fun createConfiguredWebView(
                 if (viewModel.uiState.value.backgroundPlaybackEnabled) {
                     injectBackgroundMediaSpoof(view)
                 }
+                if (isExtensionStoreUrl(u)) {
+                    injectExtensionStoreInstaller(view, u)
+                }
                 injectExtensions(view, viewModel, u, "document_idle")
             }
         }
@@ -348,17 +352,82 @@ fun isExtensionStoreUrl(url: String): Boolean {
     val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
     return host == "chromewebstore.google.com" ||
         (host == "chrome.google.com" && url.lowercase().contains("/webstore")) ||
-        host == "microsoftedge.microsoft.com"
+        host == "microsoftedge.microsoft.com" ||
+        host == "addons.opera.com"
 }
 
 fun desktopUserAgentFor(url: String, defaultUa: String, isDesktop: Boolean): String {
     val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
     return when {
         host == "microsoftedge.microsoft.com" -> UserAgentProfile.EDGE_DESKTOP.ua
-        host == "chromewebstore.google.com" || host == "chrome.google.com" -> UserAgentProfile.CHROME_DESKTOP.ua
+        host == "chromewebstore.google.com" || host == "chrome.google.com" || host == "addons.opera.com" -> UserAgentProfile.CHROME_DESKTOP.ua
         isDesktop -> UserAgentProfile.EDGE_DESKTOP.ua
         else -> defaultUa
     }
+}
+
+private fun injectExtensionStoreInstaller(webView: WebView?, url: String) {
+    if (webView == null) return
+    val js = """
+        (function(){
+          function detectStoreExt(){
+            var h = location.hostname.toLowerCase();
+            var p = location.pathname;
+            if (h.indexOf('chromewebstore.google.com') >= 0 || h.indexOf('chrome.google.com') >= 0) {
+              var m = p.match(/\/([a-p]{32})(?:\/|$|\?)/i);
+              if (m) return { id: m[1], store: 'chrome' };
+            }
+            if (h.indexOf('microsoftedge.microsoft.com') >= 0) {
+              var m2 = p.match(/\/([a-p]{32})(?:\/|$|\?)/i);
+              if (m2) return { id: m2[1], store: 'edge' };
+            }
+            if (h.indexOf('addons.opera.com') >= 0) {
+              var m3 = p.match(/\/extensions\/details\/([^\/?#]+)/i);
+              if (m3) return { id: m3[1], store: 'opera' };
+            }
+            return null;
+          }
+          function ensureBtn(){
+            var info = detectStoreExt();
+            var existing = document.getElementById('__parrot_store_install_btn');
+            if (!info) { if (existing) existing.remove(); return; }
+            // Hide misleading "not available for your device" warnings on store pages
+            try {
+              var nodes = document.querySelectorAll('div, span, p');
+              for (var i = 0; i < Math.min(nodes.length, 260); i++) {
+                var txt = (nodes[i].textContent || '').trim().toLowerCase();
+                if (txt.length > 10 && txt.length < 110 && (txt.indexOf('no está disponible para tu dispositivo') >= 0 || txt.indexOf('not available for your device') >= 0 || txt.indexOf('solo disponible en computadoras') >= 0)) {
+                  if (nodes[i].children.length === 0) nodes[i].textContent = 'Compatible con Parrot Browser (Rust)';
+                }
+              }
+            } catch(_){}
+            if (existing && existing.dataset.extId === info.id) return;
+            if (existing) existing.remove();
+            var btn = document.createElement('button');
+            btn.id = '__parrot_store_install_btn';
+            btn.dataset.extId = info.id;
+            btn.type = 'button';
+            btn.textContent = 'Instalar en Parrot';
+            btn.style.cssText = 'position:fixed;right:16px;bottom:22px;z-index:2147483647;border:none;outline:none;background:#3A6B88;color:#FFFFFF;font-family:-apple-system,Roboto,sans-serif;font-size:14px;font-weight:700;padding:12px 20px;border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.28);cursor:pointer;';
+            btn.onclick = function(){
+              btn.textContent = 'Instalando...';
+              btn.disabled = true;
+              try {
+                if (window.ParrotStoreBridge) {
+                  window.ParrotStoreBridge.installStoreExtension(info.id, info.store);
+                }
+              } catch(_){}
+              setTimeout(function(){ btn.textContent = 'Instalar en Parrot'; btn.disabled = false; }, 3500);
+            };
+            document.documentElement.appendChild(btn);
+          }
+          ensureBtn();
+          if (!window.__parrotStoreWatcher) {
+            window.__parrotStoreWatcher = setInterval(ensureBtn, 1100);
+          }
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
 }
 
 private fun injectDesktopNavigatorShim(webView: WebView?) {

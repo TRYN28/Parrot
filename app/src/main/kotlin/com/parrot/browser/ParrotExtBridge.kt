@@ -99,6 +99,18 @@ class ParrotExtBridge(
     }
 
     @JavascriptInterface
+    fun installStoreExtension(extId: String, store: String) {
+        val cleanId = extId.trim()
+        if (cleanId.isEmpty()) return
+        val crxUrl = when (store.lowercase()) {
+            "edge" -> "https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&x=id%3D${cleanId}%26installsource%3Dondemand%26uc"
+            "opera" -> "https://addons.opera.com/extensions/download/$cleanId/"
+            else -> "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.6778.200&acceptformat=crx2,crx3&x=id%3D${cleanId}%26uc"
+        }
+        viewModel.installExtensionFromUrl(crxUrl)
+    }
+
+    @JavascriptInterface
     fun queryActiveTab(): String {
         val tab = viewModel.uiState.value.activeTab
         val arr = JSONArray()
