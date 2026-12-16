@@ -2646,6 +2646,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openExternalLink(url: String) {
+        val clean = url.trim()
+        if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) return
+        val cur = _uiState.value
+        val active = cur.activeTab
+        if (active.url == clean) {
+            _uiState.update { it.copy(activeOverlay = BrowserOverlay.NONE) }
+            return
+        }
+        if (active.url == "parrot://newtab" || active.url.isBlank()) {
+            _uiState.update { it.copy(activeOverlay = BrowserOverlay.NONE) }
+            navigateActiveTab(clean)
+        } else {
+            newTab(url = clean, isIncognito = false)
+            _uiState.update { it.copy(activeOverlay = BrowserOverlay.NONE) }
+        }
+    }
+
     fun goBack() {
         webViews[_uiState.value.activeTabId]?.let { wv ->
             if (wv.canGoBack()) wv.goBack()

@@ -136,12 +136,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        intent?.dataString?.takeIf { it.startsWith("http") }?.let { initialUrl ->
-            viewModel.navigateActiveTab(initialUrl)
-        }
-        if (intent?.getBooleanExtra(RewardsReminderReceiver.EXTRA_OPEN_REWARDS, false) == true) {
-            viewModel.navigateActiveTab("https://rewards.bing.com")
-        }
+        handleExternalIntent(intent)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -186,6 +181,23 @@ class MainActivity : ComponentActivity() {
                     onExitFullscreen = { exitFullscreen() }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExternalIntent(intent)
+    }
+
+    private fun handleExternalIntent(incoming: Intent?) {
+        val url = incoming?.dataString?.trim().orEmpty()
+        if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+            viewModel.openExternalLink(url)
+            return
+        }
+        if (incoming?.getBooleanExtra(RewardsReminderReceiver.EXTRA_OPEN_REWARDS, false) == true) {
+            viewModel.openExternalLink("https://rewards.bing.com")
         }
     }
 
