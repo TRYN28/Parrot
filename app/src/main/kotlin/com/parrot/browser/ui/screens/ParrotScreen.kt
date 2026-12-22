@@ -182,10 +182,11 @@ fun ParrotBrowserScreen(
     ) {
         if (!state.isInPipMode) {
         // Chrome-style Top Toolbar (Home + Pill Omnibox + Tab Counter + 3-Dots Menu)
+        val topBarBg = if (state.themeFrameColorHex != 0L) Color(state.themeFrameColorHex) else colors.surface
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.surface)
+                .background(topBarBg)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -272,8 +273,6 @@ fun ParrotBrowserScreen(
             }
 
             if (state.showDefaultExtIcon) {
-                val adDockExt = state.extensions.firstOrNull { it.id == "addocks_ext" }
-                    ?: state.extensions.firstOrNull { it.enabled && it.popupPath != null }
                 Box {
                     Box(
                         modifier = Modifier
@@ -283,42 +282,78 @@ fun ParrotBrowserScreen(
                                 if (adDockMenuExpanded) colors.primarySoft else colors.surfaceMuted
                             )
                             .clickable {
-                                if (adDockExt != null) {
-                                    adDockMenuExpanded = !adDockMenuExpanded
-                                } else {
-                                    viewModel.setOverlay(BrowserOverlay.EXTENSIONS)
-                                }
+                                adDockMenuExpanded = !adDockMenuExpanded
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
-                            painter = painterResource(R.drawable.ic_addocks_ext),
-                            contentDescription = "AdDock",
+                            painter = painterResource(R.drawable.ic_launcher_parrot),
+                            contentDescription = "Escudo Nativo Parrot",
                             modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
                         )
                     }
-                    if (adDockExt != null) {
-                        DropdownMenu(
-                            expanded = adDockMenuExpanded,
-                            onDismissRequest = { adDockMenuExpanded = false },
-                            offset = DpOffset((-12).dp, 8.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            containerColor = colors.surface,
-                            modifier = Modifier.width(324.dp)
+                    DropdownMenu(
+                        expanded = adDockMenuExpanded,
+                        onDismissRequest = { adDockMenuExpanded = false },
+                        offset = DpOffset((-12).dp, 8.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = colors.surface,
+                        modifier = Modifier.width(316.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(480.dp)
-                                    .padding(horizontal = 4.dp)
-                                    .clip(RoundedCornerShape(18.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                ExtensionPopupWebView(
-                                    modifier = Modifier.fillMaxSize(),
-                                    ext = adDockExt,
-                                    viewModel = viewModel
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_parrot),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Escudo Nativo Parrot", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("${state.abBlockedCount} anuncios bloqueados", color = colors.textSecondary, fontSize = 11.sp)
+                                }
+                                Switch(
+                                    checked = state.adblockEnabled,
+                                    onCheckedChange = viewModel::setAdblockEnabled,
+                                    colors = SwitchDefaults.colors(checkedTrackColor = colors.primary)
+                                )
+                            }
+                            ToggleRow("1. Escudo de Red (URL/DNS)", state.abEngineNetwork) { viewModel.setAbEngine("network", it) }
+                            ToggleRow("2. Hiper-Salto YouTube x16", state.abEngineYtSkip) { viewModel.setAbEngine("yt_skip", it) }
+                            ToggleRow("3. Cirujano DOM y Cosmético", state.abEngineDom) { viewModel.setAbEngine("dom", it) }
+                            ToggleRow("4. Interceptor Player JSON", state.abEnginePlayerStrip) { viewModel.setAbEngine("player", it) }
+                            ToggleRow("5. Anti-Popups y Rastreadores", state.abEnginePopups) { viewModel.setAbEngine("popups", it) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                FlatButton(
+                                    modifier = Modifier.weight(1f),
+                                    text = "Pausar sitio",
+                                    icon = VectorIcons.LockShield,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = {
+                                        adDockMenuExpanded = false
+                                        viewModel.toggleAbWhitelistForActiveTab()
+                                    }
+                                )
+                                FlatButton(
+                                    text = "Recargar",
+                                    icon = VectorIcons.ReloadIcon,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = {
+                                        adDockMenuExpanded = false
+                                        viewModel.reload()
+                                    }
                                 )
                             }
                         }
@@ -1008,64 +1043,7 @@ fun ParrotBrowserScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Animated Green Download Button with Notification Badge + Live % Ring
-                    val activeDl = state.activeDownload
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showGreenYouTubeDownload || activeDl != null,
-                        enter = fadeIn(tween(240)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                        exit = fadeOut(tween(160)) + scaleOut(tween(160))
-                    ) {
-                        Box(modifier = Modifier.size(46.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .align(Alignment.Center)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(Color(0xFF288E56))
-                                    .clickable {
-                                        if (activeDl != null) viewModel.openDownloadsTab()
-                                        else viewModel.openYouTubeDownloadSheet(activeTab.url)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (activeDl != null) {
-                                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                                        drawArc(
-                                            color = Color(0xFF8CF4B8),
-                                            startAngle = -90f,
-                                            sweepAngle = 360f * (activeDl.pct.coerceIn(0, 100) / 100f),
-                                            useCenter = false,
-                                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx())
-                                        )
-                                    }
-                                    Text(
-                                        text = "${activeDl.pct}%",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = VectorIcons.DownloadArrow,
-                                        contentDescription = "Descargar música o video",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            if (activeDl == null) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .align(Alignment.TopEnd)
-                                        .scale(pulseScale)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF63E69A))
-                                )
-                            }
-                        }
-                    }
-
+                    // Green floating download button removed — video downloads now live in the adaptive corner button on the video itself
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showMediaControls,
                         enter = fadeIn(tween(220)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
@@ -4506,6 +4484,31 @@ private fun SettingsOverlay(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text("Tema de Parrot", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Color de la barra superior (compatible con temas Chrome/Edge)", color = colors.textSecondary, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf(
+                                        Triple("default", 0L, Color(0xFF2B2D31)),
+                                        Triple("ocean", 0xFF0F2636L, Color(0xFF153448)),
+                                        Triple("forest", 0xFF0F2820L, Color(0xFF16382C)),
+                                        Triple("midnight", 0xFF10121CL, Color(0xFF171A26)),
+                                        Triple("slate", 0xFFCFD8E3L, Color(0xFFDCE3EB)),
+                                        Triple("rose", 0xFF2C1318L, Color(0xFF3B1C22))
+                                    ).forEach { (tid, hex, swatch) ->
+                                        val isCur = state.homeThemeId == tid
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(17.dp))
+                                                .background(swatch)
+                                                .clickable { viewModel.setHomeTheme(tid, hex) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isCur) {
+                                                Icon(VectorIcons.CheckMark, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
                                 ThemeMode.entries.forEach { mode ->
                                     val selected = state.themeMode == mode
                                     Row(

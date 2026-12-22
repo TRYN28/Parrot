@@ -59,6 +59,16 @@ data class BrowserUiState(
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val uaProfile: UserAgentProfile = UserAgentProfile.CHROME_MOBILE,
     val adblockEnabled: Boolean = true,
+    val abEngineNetwork: Boolean = true,
+    val abEngineYtSkip: Boolean = true,
+    val abEngineDom: Boolean = true,
+    val abEnginePlayerStrip: Boolean = true,
+    val abEnginePopups: Boolean = true,
+    val abWhitelist: List<String> = emptyList(),
+    val abBlockedCount: Long = 0L,
+    val homeThemeId: String = "default",
+    val homeBgMode: String = "aurora",
+    val themeFrameColorHex: Long = 0L,
     val youtubeHwAccel: Boolean = true,
     val backgroundPlaybackEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
@@ -425,39 +435,67 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun installBundledAdDockIfNeeded(app: Application) {
+        // Ad blocking is now 100% native inside Parrot (5 engines) — remove legacy bundled extension if present.
         val targetDir = File(extensionsDir, "addocks_ext")
-        val metaFile = File(targetDir, "parrot_meta.json")
-        val mobileMarker = File(targetDir, ".mobile_v5")
-        if (metaFile.exists() && mobileMarker.exists()) return
+        if (targetDir.exists()) {
+            runCatching { targetDir.deleteRecursively() }
+        }
+    }
 
-        runCatching {
-            copyAssetDir(app, "default_extensions/addocks_ext", targetDir)
-            val meta = JSONObject().apply {
-                put("id", "addocks_ext")
-                put("enabled", true)
-                put("content_root", targetDir.absolutePath)
-            }
-            metaFile.writeText(meta.toString())
-            mobileMarker.writeText("1")
-
-            // Seed AdDock default settings into shared extension storage
-            val extPrefs = app.getSharedPreferences("parrot_ext_addocks_ext_local", Context.MODE_PRIVATE)
-            if (!extPrefs.contains("enabled")) {
-                extPrefs.edit()
-                    .putString("enabled", "true")
-                    .putString("hyperSpeed", "true")
-                    .putString("muteAds", "true")
-                    .putString("autoSkip", "true")
-                    .putString("showMiniDock", "true")
-                    .putString("netBlocking", "true")
-                    .putString("blockPopups", "true")
-                    .putString("cleanCookies", "true")
-                    .putString("returnDislike", "true")
-                    .putString("theme", "\"slate\"")
-                    .putString("accent", "\"sage\"")
-                    .apply()
+    fun setAbEngine(engine: String, enabled: Boolean) {
+        prefs.edit().putBoolean("ab_eng_$engine", enabled).apply()
+        _uiState.update { st ->
+            when (engine) {
+                "network" -> st.copy(abEngineNetwork = enabled)
+                "yt_skip" -> st.copy(abEngineYtSkip = enabled)
+                "dom" -> st.copy(abEngineDom = enabled)
+                "player" -> st.copy(abEnginePlayerStrip = enabled)
+                "popups" -> st.copy(abEnginePopups = enabled)
+                else -> st
             }
         }
+    }
+
+    fun toggleAbWhitelistForActiveTab() {
+        val host = runCatching { Uri.parse(_uiState.value.activeTab.url).host.orEmpty().lowercase() }.getOrDefault("")
+        if (host.isBlank()) return
+        val cur = _uiState.value.abWhitelist
+        val next = if (cur.contains(host)) cur.filterNot { it == host } else cur + host
+        prefs.edit().putString("ab_whitelist", next.joinToString(",")).apply()
+        _uiState.update { it.copy(abWhitelist = next) }
+        reload()
+    }
+
+    fun recordAdBlocked(count: Int) {
+        if (count <= 0) return
+        _uiState.update { it.copy(abBlockedCount = it.abBlockedCount + count) }
+    }
+
+    fun onSpaNavigationChanged(url: String, title: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        val activeId = _uiState.value.activeTabId
+        updateTabProgress(tabId = activeId, url = clean, title = title.ifBlank { clean })
+    }
+
+    fun openVideoDownloadForUrl(url: String) {
+        val clean = url.trim().ifBlank { _uiState.value.activeTab.url }
+        val activeId = _uiState.value.activeTabId
+        updateTabProgress(tabId = activeId, url = clean)
+        openYouTubeDownloadSheet(clean)
+    }
+
+    fun setHomeTheme(themeId: String, frameHex: Long) {
+        prefs.edit()
+            .putString("home_theme_id", themeId)
+            .putLong("theme_frame_hex", frameHex)
+            .apply()
+        _uiState.update { it.copy(homeThemeId = themeId, themeFrameColorHex = frameHex) }
+    }
+
+    fun setHomeBgMode(mode: String) {
+        prefs.edit().putString("home_bg_mode", mode).apply()
+        _uiState.update { it.copy(homeBgMode = mode) }
     }
 
     private fun copyAssetDir(context: Context, assetPath: String, destDir: File) {
@@ -497,12 +535,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val rwDelay = prefs.getInt("rewards_delay_sec", 8)
         val savedBookmarks = loadBookmarks()
         val savedCreds = loadCredentials()
+        val abNet = prefs.getBoolean("ab_eng_network", true)
+        val abYt = prefs.getBoolean("ab_eng_yt_skip", true)
+        val abDom = prefs.getBoolean("ab_eng_dom", true)
+        val abPl = prefs.getBoolean("ab_eng_player", true)
+        val abPop = prefs.getBoolean("ab_eng_popups", true)
+        val abWl = (prefs.getString("ab_whitelist", "") ?: "").split(",").filter { it.isNotBlank() }
+        val hTheme = prefs.getString("home_theme_id", "default") ?: "default"
+        val hBg = prefs.getString("home_bg_mode", "aurora") ?: "aurora"
+        val hFrame = prefs.getLong("theme_frame_hex", 0L)
 
         return BrowserUiState(
             themeMode = theme,
             searchEngine = engine,
             uaProfile = ua,
             adblockEnabled = adblock,
+            abEngineNetwork = abNet,
+            abEngineYtSkip = abYt,
+            abEngineDom = abDom,
+            abEnginePlayerStrip = abPl,
+            abEnginePopups = abPop,
+            abWhitelist = abWl,
+            homeThemeId = hTheme,
+            homeBgMode = hBg,
+            themeFrameColorHex = hFrame,
             youtubeHwAccel = ytHw,
             backgroundPlaybackEnabled = bgPlayback,
             autoPipOnLeave = autoPip,

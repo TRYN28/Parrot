@@ -99,6 +99,21 @@ class ParrotExtBridge(
     }
 
     @JavascriptInterface
+    fun onAdBlocked(count: Int) {
+        viewModel.recordAdBlocked(count)
+    }
+
+    @JavascriptInterface
+    fun onSpaUrlChanged(url: String, title: String) {
+        viewModel.onSpaNavigationChanged(url, title)
+    }
+
+    @JavascriptInterface
+    fun openVideoDownload(url: String) {
+        viewModel.openVideoDownloadForUrl(url)
+    }
+
+    @JavascriptInterface
     fun reportGoogleProfile(name: String, email: String, avatarUrl: String) {
         viewModel.updateDetectedGoogleProfile(name, email, avatarUrl)
     }
@@ -591,9 +606,27 @@ class ParrotExtBridge(
                 req.addOption("--merge-output-format", "mp4")
                 req.addOption("--embed-thumbnail")
             }
+            req.addOption("--no-quiet")
+            req.addOption("--progress")
+            req.addOption("--newline")
+            var lastP = 1
             YoutubeDL.getInstance().execute(req, null) { progress, eta, line ->
-                val p = progress.toInt().coerceIn(1, 99)
-                val info = if (eta > 0) "$p% · ${eta}s restantes" else "$p%"
+                val fromFloat = if (progress > 0f) progress.toInt().coerceIn(1, 96) else -1
+                val fromLine = if (fromFloat < 0 && !line.isNullOrBlank() && line.contains("%")) {
+                    Regex("(\\d+(?:\\.\\d+)?)%").find(line)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.toInt()?.coerceIn(1, 96) ?: -1
+                } else -1
+                val p = when {
+                    fromFloat > 0 -> fromFloat.coerceAtLeast(lastP)
+                    fromLine > 0 -> fromLine.coerceAtLeast(lastP)
+                    !line.isNullOrBlank() && (line.contains("[ExtractAudio]") || line.contains("[Merger]") || line.contains("[EmbedThumbnail]")) -> 98
+                    else -> lastP
+                }
+                lastP = p
+                val info = when {
+                    p >= 98 -> "Integrando miniatura y formato..."
+                    eta > 0 -> "$p% · ${eta}s restantes"
+                    else -> "Descargando $p%..."
+                }
                 onProgress(p, info)
             }
             val outFile = tmpDir.listFiles()?.firstOrNull { it.isFile && it.length() > 0 }

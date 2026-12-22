@@ -3,6 +3,7 @@ package com.parrot.browser
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
@@ -198,7 +199,9 @@ fun createConfiguredWebView(
                         )
                     }
                 }
-                if (viewModel.uiState.value.adblockEnabled && RustCore.shouldBlockUrl(reqUrl)) {
+                val stAb = viewModel.uiState.value
+                if (stAb.adblockEnabled && stAb.abEngineNetwork && (RustCore.shouldBlockUrl(reqUrl) || ParrotNativeShield.isAdUrl(reqUrl))) {
+                    viewModel.recordAdBlocked(1)
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -277,6 +280,21 @@ fun createConfiguredWebView(
                 if (u.contains("google.com") || u.contains("youtube.com")) {
                     injectGoogleProfileDetector(view)
                 }
+                val stNow = viewModel.uiState.value
+                val hostLow = runCatching { Uri.parse(u).host.orEmpty().lowercase() }.getOrDefault("")
+                val isWhitelisted = stNow.abWhitelist.any { it.isNotBlank() && hostLow.contains(it.lowercase()) }
+                if (!isWhitelisted) {
+                    val shieldJs = ParrotNativeShield.buildShieldJs(
+                        enabled = stNow.adblockEnabled,
+                        engNetwork = stNow.abEngineNetwork,
+                        engYtSkip = stNow.abEngineYtSkip,
+                        engDom = stNow.abEngineDom,
+                        engPlayerStrip = stNow.abEnginePlayerStrip,
+                        engPopups = stNow.abEnginePopups
+                    )
+                    if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                }
+                injectSpaAndVideoCornerButton(view)
                 injectExtensions(view, viewModel, u, "document_idle")
             }
         }
@@ -297,6 +315,37 @@ fun createConfiguredWebView(
                         viewModel.onMediaTitleChanged(title)
                     }
                 }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                MainActivity.pendingFileChooserCallback?.onReceiveValue(null)
+                MainActivity.pendingFileChooserCallback = filePathCallback
+                val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val acceptTypes = fileChooserParams?.acceptTypes
+                    ?.filter { it.isNotBlank() }
+                    ?.toTypedArray()
+                    ?: emptyArray()
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (acceptTypes.size == 1) acceptTypes[0] else "*/*"
+                    if (acceptTypes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
+                    }
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                }
+                val chooser = Intent.createChooser(intent, "Seleccionar archivo")
+                val launcher = MainActivity.activeFileChooserLauncher
+                if (launcher != null) {
+                    launcher.invoke(chooser)
+                    return true
+                }
+                MainActivity.pendingFileChooserCallback?.onReceiveValue(null)
+                MainActivity.pendingFileChooserCallback = null
+                return false
             }
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -367,6 +416,93 @@ fun desktopUserAgentFor(url: String, defaultUa: String, isDesktop: Boolean): Str
         isDesktop -> UserAgentProfile.EDGE_DESKTOP.ua
         else -> defaultUa
     }
+}
+
+private fun injectSpaAndVideoCornerButton(webView: WebView?) {
+    if (webView == null) return
+    val js = """
+        (function(){
+          if (window.__parrotSpaAndVidBtn) return;
+          window.__parrotSpaAndVidBtn = true;
+          var lastHref = location.href;
+          function syncSpa(){
+            if (location.href !== lastHref) {
+              lastHref = location.href;
+              try {
+                if (window.ParrotStoreBridge && window.ParrotStoreBridge.onSpaUrlChanged) {
+                  window.ParrotStoreBridge.onSpaUrlChanged(location.href, document.title || location.href);
+                }
+              } catch(_){}
+            }
+          }
+          window.addEventListener('yt-navigate-finish', function(){ setTimeout(syncSpa, 120); });
+          window.addEventListener('popstate', function(){ setTimeout(syncSpa, 120); });
+          setInterval(syncSpa, 450);
+
+          var btn = null, cv = null, ctx = null;
+          function mountBtn(){
+            try {
+              var h = location.hostname.toLowerCase();
+              var supported = h.indexOf('youtube.com') >= 0 || h.indexOf('tiktok.com') >= 0 || h.indexOf('instagram.com') >= 0 || h.indexOf('twitch.tv') >= 0 || h.indexOf('facebook.com') >= 0;
+              if (!supported) return;
+              var player = document.querySelector('#movie_player, .html5-video-player, #player-container-id, .player-container');
+              if (!player) return;
+              var v = player.querySelector('video');
+              if (!v) return;
+              var isWatch = location.pathname.indexOf('/watch') >= 0 || location.pathname.indexOf('/shorts/') >= 0 || location.pathname.indexOf('/live/') >= 0 || h.indexOf('youtube.com') < 0;
+              if (!isWatch) { if (btn) btn.style.display = 'none'; return; }
+              if (!btn || !player.contains(btn)) {
+                var NS = 'http://www.w3.org/2000/svg';
+                btn = document.createElement('button');
+                btn.id = '__parrot_vid_dl_btn';
+                btn.type = 'button';
+                btn.style.cssText = 'position:absolute;top:12px;right:12px;z-index:99990;width:38px;height:38px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#FFFFFF;color:#111111;box-shadow:0 4px 14px rgba(0,0,0,0.36);padding:0;opacity:0.94;';
+                var svg = document.createElementNS(NS, 'svg');
+                svg.setAttribute('viewBox', '0 0 24 24');
+                svg.setAttribute('width', '19');
+                svg.setAttribute('height', '19');
+                svg.setAttribute('fill', 'none');
+                svg.setAttribute('stroke', 'currentColor');
+                svg.setAttribute('stroke-width', '2.3');
+                svg.setAttribute('stroke-linecap', 'round');
+                svg.setAttribute('stroke-linejoin', 'round');
+                var p = document.createElementNS(NS, 'path');
+                p.setAttribute('d', 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14');
+                svg.appendChild(p);
+                btn.appendChild(svg);
+                btn.onclick = function(e){
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    if (window.ParrotStoreBridge && window.ParrotStoreBridge.openVideoDownload) {
+                      window.ParrotStoreBridge.openVideoDownload(location.href);
+                    }
+                  } catch(_){}
+                };
+                if (getComputedStyle(player).position === 'static') player.style.position = 'relative';
+                player.appendChild(btn);
+              }
+              btn.style.display = 'flex';
+              try {
+                if (v.videoWidth > 32 && v.videoHeight > 32) {
+                  if (!cv) { cv = document.createElement('canvas'); cv.width = 12; cv.height = 12; ctx = cv.getContext('2d', { willReadFrequently: true }); }
+                  if (ctx) {
+                    ctx.drawImage(v, Math.max(0, v.videoWidth - 80), 0, 80, 80, 0, 0, 12, 12);
+                    var px = ctx.getImageData(0, 0, 12, 12).data;
+                    var sum = 0, cnt = 0;
+                    for (var i = 0; i < px.length; i += 4) { sum += 0.299*px[i] + 0.587*px[i+1] + 0.114*px[i+2]; cnt++; }
+                    var luma = cnt ? (sum / cnt) : 60;
+                    if (luma > 165) { btn.style.background = '#121316'; btn.style.color = '#FFFFFF'; }
+                    else { btn.style.background = '#FFFFFF'; btn.style.color = '#121316'; }
+                  }
+                }
+              } catch(_){}
+            } catch(_){}
+          }
+          setInterval(mountBtn, 1200);
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(js, null)
 }
 
 private fun injectGoogleProfileDetector(webView: WebView?) {

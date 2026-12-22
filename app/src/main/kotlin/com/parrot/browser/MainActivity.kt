@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -51,6 +52,12 @@ class MainActivity : ComponentActivity() {
         const val ACTION_MEDIA_NEXT = "com.parrot.browser.ACTION_MEDIA_NEXT"
         const val ACTION_MEDIA_REPEAT = "com.parrot.browser.ACTION_MEDIA_REPEAT"
         const val ACTION_MEDIA_MUTE = "com.parrot.browser.ACTION_MEDIA_MUTE"
+
+        @Volatile
+        var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+        @Volatile
+        var activeFileChooserLauncher: ((Intent) -> Unit)? = null
     }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
@@ -108,6 +115,28 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val webFileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val cb = pendingFileChooserCallback
+            pendingFileChooserCallback = null
+            if (cb == null) return@registerForActivityResult
+            if (result.resultCode != RESULT_OK || result.data == null) {
+                cb.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+            val data = result.data!!
+            val uris = mutableListOf<Uri>()
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            } else {
+                data.data?.let { uris.add(it) }
+            }
+            cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -133,6 +162,13 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 901)
+            }
+        }
+
+        activeFileChooserLauncher = { chooserIntent ->
+            runCatching { webFileChooserLauncher.launch(chooserIntent) }.onFailure {
+                pendingFileChooserCallback?.onReceiveValue(null)
+                pendingFileChooserCallback = null
             }
         }
 
@@ -187,6 +223,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        activeFileChooserLauncher = { chooserIntent ->
+            runCatching { webFileChooserLauncher.launch(chooserIntent) }.onFailure {
+                pendingFileChooserCallback?.onReceiveValue(null)
+                pendingFileChooserCallback = null
+            }
+        }
+
         handleExternalIntent(intent)
     }
 
@@ -202,6 +245,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        activeFileChooserLauncher = null
+        pendingFileChooserCallback?.onReceiveValue(null)
+        pendingFileChooserCallback = null
         runCatching { unregisterReceiver(pipActionReceiver) }
         super.onDestroy()
     }
