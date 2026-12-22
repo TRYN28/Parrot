@@ -2102,62 +2102,150 @@ private fun ParrotAndroidHomeScreen(
                     val mUrl = state.homeBgMediaUrl
                     val mType = state.homeBgMediaType
                     val muted = state.homeBgMuted
-                    key(mUrl, mType, muted) {
-                        androidx.compose.ui.viewinterop.AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                android.webkit.WebView(ctx).apply {
-                                    setBackgroundColor(android.graphics.Color.BLACK)
-                                    isClickable = false
-                                    isFocusable = false
-                                    isFocusableInTouchMode = false
-                                    setOnTouchListener { _, _ -> true }
-                                    settings.apply {
-                                        javaScriptEnabled = true
-                                        domStorageEnabled = true
-                                        allowFileAccess = true
-                                        allowContentAccess = true
-                                        mediaPlaybackRequiresUserGesture = false
-                                        loadWithOverviewMode = true
-                                        useWideViewPort = true
-                                    }
-                                    val html = when (mType) {
-                                        "video" -> """
-                                            <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
-                                            <video autoplay loop playsinline ${if (muted) "muted" else ""} src="$mUrl" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;"></video>
-                                            </body></html>
-                                        """.trimIndent()
-                                        "youtube" -> {
-                                            val uri = runCatching { Uri.parse(mUrl) }.getOrNull()
-                                            val vid = when {
-                                                uri?.host?.contains("youtu.be") == true -> uri.pathSegments.firstOrNull()
-                                                uri?.path?.contains("/shorts/") == true -> uri.pathSegments.getOrNull(1)
-                                                else -> uri?.getQueryParameter("v")
-                                            }.orEmpty()
-                                            val mFlag = if (muted) 1 else 0
-                                            """
-                                            <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
-                                            <iframe src="https://www.youtube.com/embed/$vid?autoplay=1&loop=1&playlist=$vid&controls=0&rel=0&modestbranding=1&playsinline=1&mute=$mFlag" allow="autoplay; encrypted-media" style="position:fixed;top:50%;left:50%;width:177.78vh;min-width:100vw;height:56.25vw;min-height:100vh;transform:translate(-50%,-50%);border:0;"></iframe>
-                                            </body></html>
-                                            """.trimIndent()
+                    val isLocalFile = mUrl.startsWith("file://")
+                    val localPath = state.homeBgImagePath
+                    val directVideoSrc = when {
+                        mType == "video" && isLocalFile && localPath.isNotBlank() && File(localPath).exists() -> localPath
+                        mType == "video" && !isLocalFile -> mUrl
+                        mType == "youtube" && state.homeBgResolvedVideoUrl.isNotBlank() -> state.homeBgResolvedVideoUrl
+                        else -> ""
+                    }
+                    val isLocalStaticImg = mType == "image" && isLocalFile && !localPath.endsWith(".gif", true) && customBgBitmap != null
+
+                    if (isLocalStaticImg && customBgBitmap != null) {
+                        Image(
+                            bitmap = customBgBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (directVideoSrc.isNotBlank()) {
+                        key(directVideoSrc) {
+                            val mpRef = remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+                            LaunchedEffect(muted, mpRef.value) {
+                                val vol = if (muted) 0f else 1f
+                                runCatching { mpRef.value?.setVolume(vol, vol) }
+                            }
+                            androidx.compose.ui.viewinterop.AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    android.view.TextureView(ctx).apply {
+                                        surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                                            private var mp: android.media.MediaPlayer? = null
+                                            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                                                runCatching {
+                                                    val player = android.media.MediaPlayer()
+                                                    player.setSurface(android.view.Surface(st))
+                                                    player.isLooping = true
+                                                    if (directVideoSrc.startsWith("http")) {
+                                                        val hdrs = mutableMapOf<String, String>()
+                                                        if (state.homeBgResolvedUa.isNotBlank()) hdrs["User-Agent"] = state.homeBgResolvedUa
+                                                        player.setDataSource(ctx, Uri.parse(directVideoSrc), hdrs)
+                                                    } else {
+                                                        player.setDataSource(directVideoSrc)
+                                                    }
+                                                    player.setOnVideoSizeChangedListener { _, vw, vh ->
+                                                        if (vw > 0 && vh > 0 && width > 0 && height > 0) {
+                                                            val sx = width.toFloat() / vw
+                                                            val sy = height.toFloat() / vh
+                                                            val scale = maxOf(sx, sy)
+                                                            val mx = android.graphics.Matrix()
+                                                            mx.setScale(scale * vw / width, scale * vh / height, width / 2f, height / 2f)
+                                                            setTransform(mx)
+                                                        }
+                                                    }
+                                                    player.setOnPreparedListener { p ->
+                                                        val vol = if (state.homeBgMuted) 0f else 1f
+                                                        p.setVolume(vol, vol)
+                                                        p.start()
+                                                    }
+                                                    player.prepareAsync()
+                                                    mp = player
+                                                    mpRef.value = player
+                                                }
+                                            }
+                                            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                                            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                                                runCatching { mp?.stop(); mp?.release() }
+                                                mp = null
+                                                mpRef.value = null
+                                                return true
+                                            }
+                                            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
                                         }
-                                        "web" -> ""
-                                        else -> """
-                                            <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
-                                            <img src="$mUrl" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;" />
-                                            </body></html>
-                                        """.trimIndent()
-                                    }
-                                    if (mType == "web") {
-                                        loadUrl(mUrl)
-                                    } else {
-                                        loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
+                    } else {
+                        // Local GIF, remote image/GIF, web URL, or YouTube embed fallback
+                        key(mUrl, mType, muted) {
+                            androidx.compose.ui.viewinterop.AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    android.webkit.WebView(ctx).apply {
+                                        setBackgroundColor(android.graphics.Color.BLACK)
+                                        isClickable = false
+                                        isFocusable = false
+                                        isFocusableInTouchMode = false
+                                        setOnTouchListener { _, _ -> true }
+                                        webViewClient = android.webkit.WebViewClient()
+                                        webChromeClient = android.webkit.WebChromeClient()
+                                        @Suppress("DEPRECATION")
+                                        settings.apply {
+                                            javaScriptEnabled = true
+                                            domStorageEnabled = true
+                                            allowFileAccess = true
+                                            allowContentAccess = true
+                                            allowFileAccessFromFileURLs = true
+                                            allowUniversalAccessFromFileURLs = true
+                                            mediaPlaybackRequiresUserGesture = false
+                                            loadWithOverviewMode = true
+                                            useWideViewPort = true
+                                            userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                                        }
+                                        when {
+                                            mType == "web" -> loadUrl(mUrl)
+                                            mType == "youtube" -> {
+                                                val uri = runCatching { Uri.parse(mUrl) }.getOrNull()
+                                                val vid = when {
+                                                    uri?.host?.contains("youtu.be") == true -> uri.pathSegments.firstOrNull()
+                                                    uri?.path?.contains("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+                                                    else -> uri?.getQueryParameter("v")
+                                                }.orEmpty()
+                                                val mFlag = if (muted) 1 else 0
+                                                val html = """
+                                                    <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
+                                                    <iframe src="https://www.youtube-nocookie.com/embed/$vid?autoplay=1&loop=1&playlist=$vid&controls=0&rel=0&playsinline=1&mute=$mFlag" allow="autoplay; encrypted-media" style="position:fixed;top:50%;left:50%;width:177.78vh;min-width:100vw;height:56.25vw;min-height:100vh;transform:translate(-50%,-50%);border:0;"></iframe>
+                                                    </body></html>
+                                                """.trimIndent()
+                                                loadDataWithBaseURL("https://www.youtube-nocookie.com/", html, "text/html", "utf-8", null)
+                                            }
+                                            isLocalFile && localPath.isNotBlank() -> {
+                                                val f = File(localPath)
+                                                val baseDir = "file://${f.parent}/"
+                                                val html = """
+                                                    <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
+                                                    <img src="${f.name}" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;" />
+                                                    </body></html>
+                                                """.trimIndent()
+                                                loadDataWithBaseURL(baseDir, html, "text/html", "utf-8", null)
+                                            }
+                                            else -> {
+                                                val html = """
+                                                    <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
+                                                    <img src="$mUrl" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;" />
+                                                    </body></html>
+                                                """.trimIndent()
+                                                loadDataWithBaseURL("https://localhost/", html, "text/html", "utf-8", null)
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
                     }
-                    Box(modifier = Modifier.fillMaxSize().background(Color(0x550B0E12)))
+                    Box(modifier = Modifier.fillMaxSize().background(Color(0x4D0B0E12)))
                 }
             }
             "image" -> {

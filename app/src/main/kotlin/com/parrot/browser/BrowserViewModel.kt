@@ -72,6 +72,8 @@ data class BrowserUiState(
     val homeBgImagePath: String = "",
     val homeBgMediaUrl: String = "",
     val homeBgMediaType: String = "",
+    val homeBgResolvedVideoUrl: String = "",
+    val homeBgResolvedUa: String = "",
     val homeBgMuted: Boolean = true,
     val homeBgOrientationHint: String? = null,
     val themeFrameColorHex: Long = 0L,
@@ -232,6 +234,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         checkForUpdates(manual = false)
         ParrotExtBridge.initYtDlAsync(application)
         loadHomeFavicons()
+        if (_uiState.value.homeBgMode == "media" && _uiState.value.homeBgMediaType == "youtube" && _uiState.value.homeBgMediaUrl.isNotBlank()) {
+            setHomeBgFromUrl(_uiState.value.homeBgMediaUrl)
+        }
         RewardsReminderReceiver.scheduleDaily(application, _uiState.value.rewardsDailyNotifEnabled)
     }
 
@@ -567,20 +572,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 homeBgMode = "media",
                 homeBgMediaUrl = norm,
                 homeBgMediaType = mType,
+                homeBgResolvedVideoUrl = if (mType == "video") norm else "",
+                homeBgResolvedUa = "",
                 homeBgOrientationHint = hint
             )
         }
-        // Auto-detect dominant color from YouTube thumbnail or image URL
+        // Resolve direct YouTube video stream (avoids embed Error 150/153) + auto-detect dominant color
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val sampleUrl = if (mType == "youtube") {
+                var ytId = ""
+                if (mType == "youtube") {
                     val uri = Uri.parse(norm)
-                    val vid = when {
+                    ytId = when {
                         uri.host?.contains("youtu.be") == true -> uri.pathSegments.firstOrNull()
                         uri.path?.contains("/shorts/") == true -> uri.pathSegments.getOrNull(1)
                         else -> uri.getQueryParameter("v")
                     }.orEmpty()
-                    if (vid.isNotBlank()) "https://i.ytimg.com/vi/$vid/hqdefault.jpg" else ""
+                    if (ytId.isNotBlank()) {
+                        val resolved = ParrotExtBridge.resolveDirectYouTubeVideoStream(ytId)
+                        if (resolved != null) {
+                            _uiState.update {
+                                it.copy(homeBgResolvedVideoUrl = resolved.first, homeBgResolvedUa = resolved.second)
+                            }
+                        }
+                    }
+                }
+                val sampleUrl = if (mType == "youtube" && ytId.isNotBlank()) {
+                    "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
                 } else if (mType == "image") norm else ""
                 if (sampleUrl.isNotBlank()) {
                     val conn = URL(sampleUrl).openConnection() as HttpURLConnection
@@ -667,6 +685,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         homeBgImagePath = dest.absolutePath,
                         homeBgMediaUrl = fileUrl,
                         homeBgMediaType = mType,
+                        homeBgResolvedVideoUrl = if (isVideo) dest.absolutePath else "",
+                        homeBgResolvedUa = "",
                         homeBgMode = "media",
                         homeBgOrientationHint = hint
                     )

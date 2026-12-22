@@ -168,6 +168,65 @@ class ParrotExtBridge(
             Thread { ensureYtDl(context) }.start()
         }
 
+        internal fun resolveDirectYouTubeVideoStream(videoId: String): Pair<String, String>? {
+            val clients = listOf(
+                Triple("ANDROID_VR", "1.61.48", "28" to "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
+                Triple("IOS", "20.03.02", "5" to "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X)"),
+                Triple("ANDROID", "20.03.35", "3" to "com.google.android.youtube/20.03.35 (Linux; U; Android 14) gzip")
+            )
+            for ((name, ver, pair) in clients) {
+                val (idHdr, ua) = pair
+                val res = runCatching {
+                    val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 9000
+                        readTimeout = 10000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("User-Agent", ua)
+                        setRequestProperty("X-YouTube-Client-Name", idHdr)
+                        setRequestProperty("X-YouTube-Client-Version", ver)
+                    }
+                    val body = JSONObject().put("videoId", videoId).put(
+                        "context",
+                        JSONObject().put("client", JSONObject().put("clientName", name).put("clientVersion", ver).put("hl", "es").put("gl", "US"))
+                    )
+                    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    if (conn.responseCode !in 200..299) return@runCatching null
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val st = json.optJSONObject("streamingData") ?: return@runCatching null
+                    val fmts = st.optJSONArray("formats")
+                    var bestUrl = ""
+                    var bestH = 0
+                    if (fmts != null) {
+                        for (i in 0 until fmts.length()) {
+                            val f = fmts.getJSONObject(i)
+                            val u = f.optString("url")
+                            val h = f.optInt("height", 0)
+                            if (u.isNotBlank() && h >= bestH) { bestH = h; bestUrl = u }
+                        }
+                    }
+                    if (bestUrl.isBlank()) {
+                        val adapt = st.optJSONArray("adaptiveFormats")
+                        if (adapt != null) {
+                            for (i in 0 until adapt.length()) {
+                                val f = adapt.getJSONObject(i)
+                                val u = f.optString("url")
+                                val mt = f.optString("mimeType")
+                                val h = f.optInt("height", 0)
+                                if (u.isNotBlank() && mt.startsWith("video/mp4") && h in 360..1080 && h >= bestH) {
+                                    bestH = h; bestUrl = u
+                                }
+                            }
+                        }
+                    }
+                    if (bestUrl.isNotBlank()) bestUrl to ua else null
+                }.getOrNull()
+                if (res != null) return res
+            }
+            return null
+        }
+
         internal fun captureStreamFromNative(pageUrl: String, title: String, audioUrl: String, videoUrl: String) {
             val l = pageUrl.lowercase()
             val vid = runCatching {
