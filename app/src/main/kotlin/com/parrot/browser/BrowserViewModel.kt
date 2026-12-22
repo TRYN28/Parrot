@@ -59,6 +59,7 @@ data class BrowserUiState(
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val uaProfile: UserAgentProfile = UserAgentProfile.CHROME_MOBILE,
     val adblockEnabled: Boolean = true,
+    val abMode: Int = 1,
     val abEngineNetwork: Boolean = true,
     val abEngineYtSkip: Boolean = true,
     val abEngineDom: Boolean = true,
@@ -68,7 +69,10 @@ data class BrowserUiState(
     val abBlockedCount: Long = 0L,
     val homeThemeId: String = "default",
     val homeBgMode: String = "aurora",
+    val homeBgImagePath: String = "",
     val themeFrameColorHex: Long = 0L,
+    val pinnedSites: List<BookmarkItem> = defaultBookmarks(),
+    val homeFavicons: Map<String, ImageBitmap> = emptyMap(),
     val youtubeHwAccel: Boolean = true,
     val backgroundPlaybackEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
@@ -223,6 +227,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         checkForUpdates(manual = false)
         ParrotExtBridge.initYtDlAsync(application)
+        loadHomeFavicons()
         RewardsReminderReceiver.scheduleDaily(application, _uiState.value.rewardsDailyNotifEnabled)
     }
 
@@ -442,6 +447,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setAbMode(mode: Int) {
+        val m = mode.coerceIn(1, 5)
+        prefs.edit().putInt("ab_mode", m).apply()
+        _uiState.update { it.copy(abMode = m) }
+        reload()
+    }
+
     fun setAbEngine(engine: String, enabled: Boolean) {
         prefs.edit().putBoolean("ab_eng_$engine", enabled).apply()
         _uiState.update { st ->
@@ -498,6 +510,81 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(homeBgMode = mode) }
     }
 
+    fun setHomeBgImageFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dest = File(app.filesDir, "home_bg_custom.jpg")
+                app.contentResolver.openInputStream(uri)?.use { inp ->
+                    dest.outputStream().use { out -> inp.copyTo(out) }
+                }
+                prefs.edit()
+                    .putString("home_bg_image_path", dest.absolutePath)
+                    .putString("home_bg_mode", "image")
+                    .apply()
+                _uiState.update { it.copy(homeBgImagePath = dest.absolutePath, homeBgMode = "image") }
+            }
+        }
+    }
+
+    fun pinHomeSite(title: String, rawUrl: String) {
+        val cleanUrl = rawUrl.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+        val cleanTitle = title.trim().ifBlank { runCatching { Uri.parse(cleanUrl).host?.removePrefix("www.") ?: cleanUrl }.getOrDefault(cleanUrl) }
+        val cur = _uiState.value.pinnedSites.filterNot { it.url.equals(cleanUrl, ignoreCase = true) }
+        val next = cur + BookmarkItem(cleanTitle, cleanUrl)
+        savePinnedSites(next)
+        _uiState.update { it.copy(pinnedSites = next) }
+        loadHomeFavicons()
+    }
+
+    fun unpinHomeSite(url: String) {
+        val next = _uiState.value.pinnedSites.filterNot { it.url.equals(url, ignoreCase = true) }
+        savePinnedSites(next)
+        _uiState.update { it.copy(pinnedSites = next) }
+    }
+
+    private fun savePinnedSites(list: List<BookmarkItem>) {
+        val arr = JSONArray()
+        list.forEach { b ->
+            arr.put(JSONObject().put("title", b.title).put("url", b.url))
+        }
+        prefs.edit().putString("pinned_sites_json", arr.toString()).apply()
+    }
+
+    private fun loadPinnedSites(): List<BookmarkItem> {
+        val raw = prefs.getString("pinned_sites_json", null) ?: return defaultBookmarks()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                BookmarkItem(o.optString("title", "Sitio"), o.optString("url", "https://www.google.com"))
+            }
+        }.getOrDefault(defaultBookmarks()).ifEmpty { defaultBookmarks() }
+    }
+
+    fun loadHomeFavicons() {
+        val sites = _uiState.value.pinnedSites
+        sites.forEach { site ->
+            val host = runCatching { Uri.parse(site.url).host.orEmpty() }.getOrDefault("")
+            if (host.isBlank() || _uiState.value.homeFavicons.containsKey(host)) return@forEach
+            viewModelScope.launch(Dispatchers.IO) {
+                val bmp = runCatching {
+                    val conn = URL("https://www.google.com/s2/favicons?domain=$host&sz=128")
+                        .openConnection() as HttpURLConnection
+                    conn.connectTimeout = 6000
+                    conn.readTimeout = 6000
+                    conn.setRequestProperty("User-Agent", "ParrotBrowser/2.1")
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } else null
+                }.getOrNull()
+                if (bmp != null) {
+                    _uiState.update { st -> st.copy(homeFavicons = st.homeFavicons + (host to bmp.asImageBitmap())) }
+                }
+            }
+        }
+    }
+
     private fun copyAssetDir(context: Context, assetPath: String, destDir: File) {
         val assets = context.assets.list(assetPath) ?: return
         if (assets.isEmpty()) {
@@ -535,6 +622,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val rwDelay = prefs.getInt("rewards_delay_sec", 8)
         val savedBookmarks = loadBookmarks()
         val savedCreds = loadCredentials()
+        val abMode = prefs.getInt("ab_mode", 1).coerceIn(1, 5)
         val abNet = prefs.getBoolean("ab_eng_network", true)
         val abYt = prefs.getBoolean("ab_eng_yt_skip", true)
         val abDom = prefs.getBoolean("ab_eng_dom", true)
@@ -543,13 +631,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val abWl = (prefs.getString("ab_whitelist", "") ?: "").split(",").filter { it.isNotBlank() }
         val hTheme = prefs.getString("home_theme_id", "default") ?: "default"
         val hBg = prefs.getString("home_bg_mode", "aurora") ?: "aurora"
+        val hBgImg = prefs.getString("home_bg_image_path", "") ?: ""
         val hFrame = prefs.getLong("theme_frame_hex", 0L)
+        val savedPinned = loadPinnedSites()
 
         return BrowserUiState(
             themeMode = theme,
             searchEngine = engine,
             uaProfile = ua,
             adblockEnabled = adblock,
+            abMode = abMode,
             abEngineNetwork = abNet,
             abEngineYtSkip = abYt,
             abEngineDom = abDom,
@@ -558,7 +649,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             abWhitelist = abWl,
             homeThemeId = hTheme,
             homeBgMode = hBg,
+            homeBgImagePath = hBgImg,
             themeFrameColorHex = hFrame,
+            pinnedSites = savedPinned,
             youtubeHwAccel = ytHw,
             backgroundPlaybackEnabled = bgPlayback,
             autoPipOnLeave = autoPip,
@@ -574,8 +667,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             tabs = listOf(
                 BrowserTab(
                     id = "tab-1",
-                    title = engine.label,
-                    url = engine.homeUrl
+                    title = "Inicio",
+                    url = "parrot://newtab"
                 )
             ),
             bookmarks = savedBookmarks,

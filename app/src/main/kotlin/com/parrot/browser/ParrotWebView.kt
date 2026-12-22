@@ -200,7 +200,7 @@ fun createConfiguredWebView(
                     }
                 }
                 val stAb = viewModel.uiState.value
-                if (stAb.adblockEnabled && stAb.abEngineNetwork && (RustCore.shouldBlockUrl(reqUrl) || ParrotNativeShield.isAdUrl(reqUrl))) {
+                if (stAb.adblockEnabled && (stAb.abMode == 1 || stAb.abMode == 5) && (RustCore.shouldBlockUrl(reqUrl) || ParrotNativeShield.isAdUrl(reqUrl))) {
                     viewModel.recordAdBlocked(1)
                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
@@ -286,11 +286,7 @@ fun createConfiguredWebView(
                 if (!isWhitelisted) {
                     val shieldJs = ParrotNativeShield.buildShieldJs(
                         enabled = stNow.adblockEnabled,
-                        engNetwork = stNow.abEngineNetwork,
-                        engYtSkip = stNow.abEngineYtSkip,
-                        engDom = stNow.abEngineDom,
-                        engPlayerStrip = stNow.abEnginePlayerStrip,
-                        engPopups = stNow.abEnginePopups
+                        mode = stNow.abMode
                     )
                     if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
                 }
@@ -439,28 +435,73 @@ private fun injectSpaAndVideoCornerButton(webView: WebView?) {
           window.addEventListener('popstate', function(){ setTimeout(syncSpa, 120); });
           setInterval(syncSpa, 450);
 
-          var btn = null, cv = null, ctx = null;
+          var btn = null, cv = null, ctx = null, pinMenu = null, pinDot = null;
+          function isPinned(){ try { return localStorage.getItem('__parrot_dl_pinned') === '1'; } catch(_){ return false; } }
+          function setPinned(v){
+            try { localStorage.setItem('__parrot_dl_pinned', v ? '1' : '0'); } catch(_){}
+            if (pinDot) pinDot.style.display = v ? 'block' : 'none';
+          }
+          function loadPos(){
+            try {
+              var raw = localStorage.getItem('__parrot_dl_pos');
+              if (raw) { var o = JSON.parse(raw); if (typeof o.x === 'number' && typeof o.y === 'number') return o; }
+            } catch(_){}
+            return null;
+          }
+          function savePos(x, y){
+            try { localStorage.setItem('__parrot_dl_pos', JSON.stringify({ x: x, y: y })); } catch(_){}
+          }
+          function closePinMenu(){
+            if (pinMenu && pinMenu.parentNode) pinMenu.parentNode.removeChild(pinMenu);
+            pinMenu = null;
+          }
+          function showPinMenu(rect){
+            closePinMenu();
+            pinMenu = document.createElement('div');
+            pinMenu.id = '__parrot_dl_pin_menu';
+            var left = Math.max(10, Math.min(window.innerWidth - 150, rect.left - 48));
+            var top = rect.top > 110 ? (rect.top - 92) : (rect.bottom + 8);
+            pinMenu.style.cssText = 'position:fixed;left:'+left+'px;top:'+top+'px;z-index:2147483647;background:#1C1E23;color:#F1F5F9;border-radius:14px;padding:6px;min-width:136px;box-shadow:0 10px 28px rgba(0,0,0,0.45);font-family:sans-serif;display:flex;flex-direction:column;gap:4px;';
+            function makeOpt(label, active, onTap){
+              var b = document.createElement('button');
+              b.type = 'button';
+              b.textContent = label + (active ? ' ✓' : '');
+              b.style.cssText = 'border:none;border-radius:10px;padding:9px 12px;text-align:left;font-size:13px;font-weight:600;background:'+(active ? 'rgba(56,189,248,0.22)' : 'transparent')+';color:'+(active ? '#7DD3FC' : '#F1F5F9')+';';
+              b.addEventListener('click', function(ev){ ev.preventDefault(); ev.stopPropagation(); onTap(); closePinMenu(); });
+              return b;
+            }
+            var pinned = isPinned();
+            pinMenu.appendChild(makeOpt('Fijar', pinned, function(){ setPinned(true); }));
+            pinMenu.appendChild(makeOpt('Desfijar', !pinned, function(){ setPinned(false); }));
+            document.body.appendChild(pinMenu);
+            setTimeout(function(){
+              var dismiss = function(ev){ if (pinMenu && !pinMenu.contains(ev.target)) { closePinMenu(); document.removeEventListener('touchstart', dismiss, true); document.removeEventListener('click', dismiss, true); } };
+              document.addEventListener('touchstart', dismiss, true);
+              document.addEventListener('click', dismiss, true);
+            }, 60);
+          }
+
           function mountBtn(){
             try {
               var h = location.hostname.toLowerCase();
               var supported = h.indexOf('youtube.com') >= 0 || h.indexOf('tiktok.com') >= 0 || h.indexOf('instagram.com') >= 0 || h.indexOf('twitch.tv') >= 0 || h.indexOf('facebook.com') >= 0;
-              if (!supported) return;
-              var player = document.querySelector('#movie_player, .html5-video-player, #player-container-id, .player-container');
-              if (!player) return;
-              var v = player.querySelector('video');
-              if (!v) return;
+              if (!supported) { if (btn) btn.style.display = 'none'; return; }
               var isWatch = location.pathname.indexOf('/watch') >= 0 || location.pathname.indexOf('/shorts/') >= 0 || location.pathname.indexOf('/live/') >= 0 || h.indexOf('youtube.com') < 0;
-              if (!isWatch) { if (btn) btn.style.display = 'none'; return; }
-              if (!btn || !player.contains(btn)) {
+              var v = document.querySelector('video');
+              if (!isWatch || !v) { if (btn) btn.style.display = 'none'; return; }
+              if (!btn || !document.body.contains(btn)) {
                 var NS = 'http://www.w3.org/2000/svg';
                 btn = document.createElement('button');
                 btn.id = '__parrot_vid_dl_btn';
                 btn.type = 'button';
-                btn.style.cssText = 'position:absolute;top:12px;right:12px;z-index:99990;width:38px;height:38px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#FFFFFF;color:#111111;box-shadow:0 4px 14px rgba(0,0,0,0.36);padding:0;opacity:0.94;';
+                var saved = loadPos();
+                var initLeft = saved ? Math.max(8, Math.min(window.innerWidth - 48, saved.x)) : Math.max(8, window.innerWidth - 56);
+                var initTop = saved ? Math.max(56, Math.min(window.innerHeight - 56, saved.y)) : Math.max(80, window.innerHeight - 148);
+                btn.style.cssText = 'position:fixed;left:'+initLeft+'px;top:'+initTop+'px;z-index:2147483640;width:42px;height:42px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#FFFFFF;color:#111111;box-shadow:0 4px 16px rgba(0,0,0,0.38);padding:0;opacity:0.95;touch-action:none;user-select:none;';
                 var svg = document.createElementNS(NS, 'svg');
                 svg.setAttribute('viewBox', '0 0 24 24');
-                svg.setAttribute('width', '19');
-                svg.setAttribute('height', '19');
+                svg.setAttribute('width', '20');
+                svg.setAttribute('height', '20');
                 svg.setAttribute('fill', 'none');
                 svg.setAttribute('stroke', 'currentColor');
                 svg.setAttribute('stroke-width', '2.3');
@@ -470,17 +511,72 @@ private fun injectSpaAndVideoCornerButton(webView: WebView?) {
                 p.setAttribute('d', 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14');
                 svg.appendChild(p);
                 btn.appendChild(svg);
+
+                pinDot = document.createElement('span');
+                pinDot.style.cssText = 'position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;background:#0284C7;display:'+(isPinned() ? 'block' : 'none')+';pointer-events:none;';
+                btn.appendChild(pinDot);
+
+                var startX = 0, startY = 0, origL = 0, origT = 0, moved = false, holdTimer = null, holdTriggered = false;
+                btn.addEventListener('touchstart', function(e){
+                  if (!e.touches || !e.touches.length) return;
+                  var t = e.touches[0];
+                  startX = t.clientX; startY = t.clientY;
+                  var r = btn.getBoundingClientRect();
+                  origL = r.left; origT = r.top;
+                  moved = false; holdTriggered = false;
+                  clearTimeout(holdTimer);
+                  holdTimer = setTimeout(function(){
+                    if (!moved) {
+                      holdTriggered = true;
+                      try { if (navigator.vibrate) navigator.vibrate(35); } catch(_){}
+                      showPinMenu(btn.getBoundingClientRect());
+                    }
+                  }, 5000);
+                }, { passive: true });
+
+                btn.addEventListener('touchmove', function(e){
+                  if (!e.touches || !e.touches.length) return;
+                  var t = e.touches[0];
+                  var dx = t.clientX - startX, dy = t.clientY - startY;
+                  if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+                    moved = true;
+                    clearTimeout(holdTimer);
+                    if (!isPinned()) {
+                      e.preventDefault();
+                      var nx = Math.max(6, Math.min(window.innerWidth - 48, origL + dx));
+                      var ny = Math.max(52, Math.min(window.innerHeight - 52, origT + dy));
+                      btn.style.left = nx + 'px';
+                      btn.style.top = ny + 'px';
+                    }
+                  }
+                }, { passive: false });
+
+                btn.addEventListener('touchend', function(e){
+                  clearTimeout(holdTimer);
+                  if (moved && !isPinned()) {
+                    var r = btn.getBoundingClientRect();
+                    savePos(Math.round(r.left), Math.round(r.top));
+                    return;
+                  }
+                  if (holdTriggered) {
+                    e.preventDefault();
+                    return;
+                  }
+                }, { passive: false });
+
+                btn.addEventListener('touchcancel', function(){ clearTimeout(holdTimer); }, { passive: true });
+
                 btn.onclick = function(e){
                   e.preventDefault();
                   e.stopPropagation();
+                  if (moved || holdTriggered) { moved = false; holdTriggered = false; return; }
                   try {
                     if (window.ParrotStoreBridge && window.ParrotStoreBridge.openVideoDownload) {
                       window.ParrotStoreBridge.openVideoDownload(location.href);
                     }
                   } catch(_){}
                 };
-                if (getComputedStyle(player).position === 'static') player.style.position = 'relative';
-                player.appendChild(btn);
+                document.body.appendChild(btn);
               }
               btn.style.display = 'flex';
               try {

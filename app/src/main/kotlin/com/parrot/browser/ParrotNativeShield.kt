@@ -1,7 +1,12 @@
 package com.parrot.browser
 
 /**
- * 100% Native 5-Engine Ad Blocker for Parrot Android (zero bundled extension).
+ * 100% Native 5-Mode Backup Ad Blocker for Parrot Android (zero bundled extension).
+ * Mode 1: Escudo Híbrido (Red + Salto x16)
+ * Mode 2: Interceptor Innertube JSON
+ * Mode 3: Cirujano DOM y Cosmético
+ * Mode 4: Reproductor Fantasma
+ * Mode 5: Fortaleza Total (Todos + Anti-Popups)
  */
 object ParrotNativeShield {
 
@@ -12,45 +17,42 @@ object ParrotNativeShield {
 
     fun isAdUrl(url: String): Boolean = AD_HOST_REGEX.containsMatchIn(url)
 
-    fun buildShieldJs(
-        enabled: Boolean,
-        engNetwork: Boolean,
-        engYtSkip: Boolean,
-        engDom: Boolean,
-        engPlayerStrip: Boolean,
-        engPopups: Boolean
-    ): String {
-        if (!enabled || (!engNetwork && !engYtSkip && !engDom && !engPlayerStrip && !engPopups)) {
-            return ""
-        }
+    fun buildShieldJs(enabled: Boolean, mode: Int): String {
+        if (!enabled) return ""
+        val activeMode = mode.coerceIn(1, 5)
         return """
         (function(){
-          if (window.__parrotNativeShieldLoaded) return;
-          window.__parrotNativeShieldLoaded = true;
-          var CFG = { net: $engNetwork, ytSkip: $engYtSkip, dom: $engDom, player: $engPlayerStrip, popups: $engPopups };
+          if (window.__parrotNativeShieldMode === $activeMode) return;
+          window.__parrotNativeShieldMode = $activeMode;
+          var MODE = $activeMode;
           var batch = 0;
           function report(n){ batch += (n || 1); }
-          setInterval(function(){
-            if (batch > 0) {
-              var s = batch; batch = 0;
-              try { if (window.ParrotStoreBridge && window.ParrotStoreBridge.onAdBlocked) window.ParrotStoreBridge.onAdBlocked(s); } catch(_){}
-            }
-          }, 2000);
+          if (!window.__parrotShieldReporter) {
+            window.__parrotShieldReporter = setInterval(function(){
+              if (batch > 0) {
+                var s = batch; batch = 0;
+                try { if (window.ParrotStoreBridge && window.ParrotStoreBridge.onAdBlocked) window.ParrotStoreBridge.onAdBlocked(s); } catch(_){}
+              }
+            }, 2000);
+          }
 
           var AD_RE = /(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|pagead2\.googlesyndication|youtube\.com\/pagead|youtube\.com\/api\/stats\/ads|youtube\.com\/ptracking|taboola\.com|outbrain\.com|criteo\.com|adnxs\.com|amazon-adsystem\.com|pubmatic\.com|rubiconproject\.com|popads\.net|propellerads\.com|adsterra|exoclick|mgid\.com|revcontent\.com)/i;
 
-          if (CFG.net) {
+          // MODO 1, 2 y 5: Interceptor Fetch (Red y/o JSON Innertube)
+          if (MODE === 1 || MODE === 2 || MODE === 5) {
             try {
-              var origFetch = window.fetch;
-              if (typeof origFetch === 'function') {
+              if (!window.__parrotOrigFetch && typeof window.fetch === 'function') {
+                window.__parrotOrigFetch = window.fetch;
+              }
+              if (window.__parrotOrigFetch) {
                 window.fetch = function(input, init) {
                   var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-                  if (u && AD_RE.test(u)) {
+                  if ((MODE === 1 || MODE === 5) && u && AD_RE.test(u)) {
                     report(1);
                     return Promise.resolve(new Response('', { status: 204 }));
                   }
-                  var p = origFetch.apply(this, arguments);
-                  if (CFG.player && u && (u.indexOf('/youtubei/v1/player') >= 0 || u.indexOf('/youtubei/v1/next') >= 0)) {
+                  var p = window.__parrotOrigFetch.apply(this, arguments);
+                  if ((MODE === 2 || MODE === 5) && u && (u.indexOf('/youtubei/v1/player') >= 0 || u.indexOf('/youtubei/v1/next') >= 0)) {
                     return p.then(function(res){
                       try {
                         var ct = res.headers && res.headers.get('content-type') || '';
@@ -74,8 +76,10 @@ object ParrotNativeShield {
             } catch(_){}
           }
 
-          if (CFG.player) {
+          // MODO 2 y 5: Limpiar ytInitialPlayerResponse
+          if (MODE === 2 || MODE === 5) {
             setInterval(function(){
+              if (window.__parrotNativeShieldMode !== MODE) return;
               try {
                 var o = window.ytInitialPlayerResponse;
                 if (o && typeof o === 'object') {
@@ -84,20 +88,11 @@ object ParrotNativeShield {
                   if (Array.isArray(o.adSlots) && o.adSlots.length) { report(o.adSlots.length); o.adSlots = []; }
                 }
               } catch(_){}
-            }, 1000);
+            }, 900);
           }
 
-          if (CFG.popups) {
-            try {
-              var origOpen = window.open;
-              window.open = function(url) {
-                if (url && AD_RE.test(String(url))) { report(1); return null; }
-                return origOpen.apply(this, arguments);
-              };
-            } catch(_){}
-          }
-
-          if (CFG.dom) {
+          // MODO 3 y 5: Cirujano DOM y Cosmético + Anti-Adblock Modal
+          if (MODE === 3 || MODE === 5) {
             var addCss = function() {
               if (document.getElementById('__parrot_shield_css')) return;
               var st = document.createElement('style');
@@ -107,19 +102,28 @@ object ParrotNativeShield {
             };
             addCss();
             setInterval(function(){
+              if (window.__parrotNativeShieldMode !== MODE) return;
               try {
                 var els = document.querySelectorAll('ytm-ad-slot-renderer,ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,ins.adsbygoogle');
                 els.forEach(function(el){
                   if (!el.dataset.__pBlk) { el.dataset.__pBlk = '1'; report(1); }
                   el.style.setProperty('display', 'none', 'important');
                 });
+                var modal = document.querySelector('ytd-enforcement-message-view-model, tp-yt-paper-dialog ytd-enforcement-message-view-model');
+                if (modal) {
+                  var dlg = modal.closest('tp-yt-paper-dialog') || modal;
+                  dlg.remove();
+                  report(1);
+                }
               } catch(_){}
-            }, 1200);
+            }, 1000);
           }
 
-          if (CFG.ytSkip) {
+          // MODO 1, 4 y 5: Salto de anuncios YouTube (Modo 1/5 con pantalla oscura x16; Modo 4 fantasma directo)
+          if (MODE === 1 || MODE === 4 || MODE === 5) {
             var inAd = false, wasMuted = false, ov = null;
             setInterval(function(){
+              if (window.__parrotNativeShieldMode !== MODE) return;
               try {
                 if (location.hostname.toLowerCase().indexOf('youtube.com') < 0) return;
                 var player = document.querySelector('#movie_player, .html5-video-player, #player-container-id');
@@ -128,16 +132,18 @@ object ParrotNativeShield {
                 var v = player.querySelector('video');
                 if (isAd) {
                   if (!inAd) { inAd = true; wasMuted = v ? !!v.muted : false; report(1); }
-                  if (!ov || !player.contains(ov)) {
-                    ov = document.createElement('div');
-                    ov.style.cssText = 'position:absolute;inset:0;z-index:99999;background:rgba(15,17,20,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#F1F5F9;font-family:sans-serif;pointer-events:none;';
-                    var t = document.createElement('div'); t.textContent = 'Parrot Shield · Saltando anuncio 16x'; t.style.cssText = 'font-size:14px;font-weight:700;';
-                    ov.appendChild(t); player.appendChild(ov);
+                  if (MODE === 1 || MODE === 5) {
+                    if (!ov || !player.contains(ov)) {
+                      ov = document.createElement('div');
+                      ov.style.cssText = 'position:absolute;inset:0;z-index:99999;background:rgba(15,17,20,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#F1F5F9;font-family:sans-serif;pointer-events:none;';
+                      var t = document.createElement('div'); t.textContent = 'Parrot Shield · Saltando anuncio 16x'; t.style.cssText = 'font-size:14px;font-weight:700;';
+                      ov.appendChild(t); player.appendChild(ov);
+                    }
+                    ov.style.display = 'flex';
                   }
-                  ov.style.display = 'flex';
                   if (v) {
                     v.muted = true;
-                    try { v.playbackRate = 16; } catch(_){}
+                    if (MODE !== 4) { try { v.playbackRate = 16; } catch(_){} }
                     if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.15) {
                       try { v.currentTime = v.duration - 0.05; } catch(_){}
                     }
@@ -150,7 +156,18 @@ object ParrotNativeShield {
                   if (v) { try { v.playbackRate = 1; } catch(_){} v.muted = wasMuted; }
                 }
               } catch(_){}
-            }, 180);
+            }, 160);
+          }
+
+          // MODO 5: Bloqueo estricto de ventanas emergentes
+          if (MODE === 5) {
+            try {
+              if (!window.__parrotOrigOpen) window.__parrotOrigOpen = window.open;
+              window.open = function(url) {
+                if (url && AD_RE.test(String(url))) { report(1); return null; }
+                return window.__parrotOrigOpen.apply(this, arguments);
+              };
+            } catch(_){}
           }
         })();
         """.trimIndent()

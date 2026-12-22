@@ -195,8 +195,30 @@ class ParrotExtBridge(
                     YoutubeDL.getInstance().init(context.applicationContext)
                     FFmpeg.getInstance().init(context.applicationContext)
                     ytDlInitialized = true
+                    updateYtDlIfStaleAsync(context.applicationContext)
                     true
                 }.getOrDefault(false)
+            }
+        }
+
+        private fun updateYtDlIfStaleAsync(appCtx: Context) {
+            Thread {
+                runCatching {
+                    val prefs = appCtx.getSharedPreferences("parrot_prefs", Context.MODE_PRIVATE)
+                    val last = prefs.getLong("ytdl_last_update_ms", 0L)
+                    if (System.currentTimeMillis() - last > 12L * 3600L * 1000L) {
+                        YoutubeDL.getInstance().updateYoutubeDL(appCtx, YoutubeDL.UpdateChannel._STABLE)
+                        prefs.edit().putLong("ytdl_last_update_ms", System.currentTimeMillis()).apply()
+                    }
+                }
+            }.start()
+        }
+
+        private fun forceUpdateYtDl(appCtx: Context) {
+            runCatching {
+                YoutubeDL.getInstance().updateYoutubeDL(appCtx, YoutubeDL.UpdateChannel._STABLE)
+                appCtx.getSharedPreferences("parrot_prefs", Context.MODE_PRIVATE)
+                    .edit().putLong("ytdl_last_update_ms", System.currentTimeMillis()).apply()
             }
         }
 
@@ -363,27 +385,27 @@ class ParrotExtBridge(
             // 1. Unauthenticated ANDROID_VR (no web cookies — web cookies without SAPISIDHASH cause 400/LOGIN_REQUIRED)
             InnertubeClient(
                 "ANDROID_VR",
-                "1.60.19",
+                "1.61.48",
                 "28",
-                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            ) to false,
-            InnertubeClient(
-                "ANDROID",
-                "19.09.37",
-                "3",
-                "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             ) to false,
             InnertubeClient(
                 "IOS",
-                "19.45.4",
+                "20.03.02",
                 "5",
-                "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X)"
+                "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X)"
+            ) to false,
+            InnertubeClient(
+                "ANDROID",
+                "20.03.35",
+                "3",
+                "com.google.android.youtube/20.03.35 (Linux; U; Android 14) gzip"
             ) to false,
             InnertubeClient(
                 "ANDROID_VR",
-                "1.60.19",
+                "1.61.48",
                 "28",
-                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             ) to true,
             InnertubeClient(
                 "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
@@ -570,15 +592,16 @@ class ParrotExtBridge(
         onProgress: (Int, String) -> Unit
     ): Result<Pair<String, File>> {
         if (!ensureYtDl(context)) return Result.failure(IllegalStateException("Motor yt-dlp inicializando..."))
-        return runCatching {
+        fun runOnce(): Result<Pair<String, File>> = runCatching {
             val cleanUrl = url.replace("://m.youtube.com", "://www.youtube.com")
             val tmpDir = File(context.cacheDir, "addocks_dl_${System.currentTimeMillis()}").apply { mkdirs() }
             val req = YoutubeDLRequest(cleanUrl)
+            req.addOption("--no-warnings")
             req.addOption("--no-playlist")
             req.addOption("--no-check-certificates")
             req.addOption("--windows-filenames")
             req.addOption("--add-metadata")
-            req.addOption("--extractor-args", "youtube:player_client=android_vr,mweb,web")
+            req.addOption("--extractor-args", "youtube:player_client=android_vr,ios,android,web")
             req.addOption("-o", "${tmpDir.absolutePath}/%(title).90s.%(ext)s")
             if (optionId.startsWith("audio_")) {
                 req.addOption("-x")
@@ -633,6 +656,12 @@ class ParrotExtBridge(
                 ?: error("yt-dlp no generó archivo de salida")
             outFile.name to outFile
         }
+
+        val first = runOnce()
+        if (first.isSuccess) return first
+        onProgress(2, "Actualizando motor de descargas...")
+        forceUpdateYtDl(context.applicationContext)
+        return runOnce()
     }
 
     internal fun downloadYouTubeMedia(
@@ -688,8 +717,13 @@ class ParrotExtBridge(
             val data = queryInnertubePlayer(videoId)
             val cap = capturedStreams[videoId]
             if (data == null && cap == null) {
-                val reason = ytDlAttempt.exceptionOrNull()?.message?.take(120)
-                error(if (!reason.isNullOrBlank()) "No se pudo descargar ($reason)" else "Reproduce un segundo el video o inténtalo de nuevo.")
+                val rawErr = ytDlAttempt.exceptionOrNull()?.message.orEmpty()
+                val cleanErr = rawErr.lines()
+                    .filterNot { it.trim().startsWith("WARNING:", ignoreCase = true) || it.contains("older than 90 days", ignoreCase = true) }
+                    .joinToString(" ")
+                    .trim()
+                    .take(100)
+                error(if (cleanErr.isNotBlank()) "No se pudo descargar: $cleanErr" else "No se pudo obtener el flujo de YouTube. Inténtalo de nuevo.")
             }
 
             val isAudio = optionId.startsWith("audio_")

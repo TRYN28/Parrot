@@ -1,7 +1,13 @@
 package com.parrot.browser.ui.screens
 
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.view.View
 import android.webkit.WebChromeClient
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -198,7 +204,7 @@ fun ParrotBrowserScreen(
                     .clip(RoundedCornerShape(18.dp))
                     .clickable {
                         viewModel.setOverlay(BrowserOverlay.NONE)
-                        viewModel.navigateActiveTab(state.searchEngine.homeUrl)
+                        viewModel.navigateActiveTab("parrot://newtab")
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -297,16 +303,19 @@ fun ParrotBrowserScreen(
                     DropdownMenu(
                         expanded = adDockMenuExpanded,
                         onDismissRequest = { adDockMenuExpanded = false },
-                        offset = DpOffset((-12).dp, 8.dp),
+                        offset = DpOffset((-10).dp, 8.dp),
                         shape = RoundedCornerShape(20.dp),
                         containerColor = colors.surface,
-                        modifier = Modifier.width(316.dp)
+                        modifier = Modifier
+                            .widthIn(min = 264.dp, max = 286.dp)
+                            .heightIn(max = 460.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -316,11 +325,11 @@ fun ParrotBrowserScreen(
                                 Image(
                                     painter = painterResource(R.drawable.ic_launcher_parrot),
                                     contentDescription = null,
-                                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                                    modifier = Modifier.size(22.dp).clip(RoundedCornerShape(6.dp))
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Escudo Nativo Parrot", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    Text("${state.abBlockedCount} anuncios bloqueados", color = colors.textSecondary, fontSize = 11.sp)
+                                    Text("Escudo Nativo Parrot", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("${state.abBlockedCount} bloqueados · Modo ${state.abMode}/5", color = colors.textSecondary, fontSize = 11.sp)
                                 }
                                 Switch(
                                     checked = state.adblockEnabled,
@@ -328,12 +337,67 @@ fun ParrotBrowserScreen(
                                     colors = SwitchDefaults.colors(checkedTrackColor = colors.primary)
                                 )
                             }
-                            ToggleRow("1. Escudo de Red (URL/DNS)", state.abEngineNetwork) { viewModel.setAbEngine("network", it) }
-                            ToggleRow("2. Hiper-Salto YouTube x16", state.abEngineYtSkip) { viewModel.setAbEngine("yt_skip", it) }
-                            ToggleRow("3. Cirujano DOM y Cosmético", state.abEngineDom) { viewModel.setAbEngine("dom", it) }
-                            ToggleRow("4. Interceptor Player JSON", state.abEnginePlayerStrip) { viewModel.setAbEngine("player", it) }
-                            ToggleRow("5. Anti-Popups y Rastreadores", state.abEnginePopups) { viewModel.setAbEngine("popups", it) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "Elige 1 modo activo (si falla, cambia a un respaldo):",
+                                color = colors.textSecondary,
+                                fontSize = 10.5.sp
+                            )
+                            val abModes = listOf(
+                                Triple(1, "1. Escudo Híbrido", "Red + salto x16 en YouTube"),
+                                Triple(2, "2. Interceptor Innertube", "Limpia anuncios del JSON"),
+                                Triple(3, "3. Cirujano DOM", "Oculta anuncios y avisos"),
+                                Triple(4, "4. Reproductor Fantasma", "Salto silencioso directo"),
+                                Triple(5, "5. Fortaleza Total", "Todos + bloqueador popups")
+                            )
+                            abModes.forEach { (id, title, sub) ->
+                                val isCur = state.abMode == id
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isCur) colors.primarySoft else colors.surfaceMuted)
+                                        .clickable {
+                                            viewModel.setAbMode(id)
+                                            adDockMenuExpanded = false
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            title,
+                                            color = if (isCur) colors.primary else colors.textPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            sub,
+                                            color = colors.textSecondary,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isCur) colors.primary else colors.surface)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            if (isCur) "Activo" else "Respaldo",
+                                            color = if (isCur) Color.White else colors.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 FlatButton(
                                     modifier = Modifier.weight(1f),
                                     text = "Pausar sitio",
@@ -2000,151 +2064,510 @@ private fun ParrotAndroidHomeScreen(
 ) {
     val colors = LocalParrotColors.current
     var query by remember { mutableStateOf("") }
+    var showCustomize by remember { mutableStateOf(false) }
+    var editPins by remember { mutableStateOf(false) }
+    var showAddPin by remember { mutableStateOf(false) }
+    var newPinTitle by remember { mutableStateOf("") }
+    var newPinUrl by remember { mutableStateOf("") }
     val isEdge = state.homeStyle == "edge"
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = if (isEdge) Arrangement.Top else Arrangement.Center
-    ) {
-        if (isEdge) {
+    val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) viewModel.setHomeBgImageFromUri(uri)
+    }
+
+    val customBgBitmap = remember(state.homeBgImagePath) {
+        if (state.homeBgImagePath.isNotBlank() && File(state.homeBgImagePath).exists()) {
+            runCatching { BitmapFactory.decodeFile(state.homeBgImagePath)?.asImageBitmap() }.getOrNull()
+        } else null
+    }
+
+    val infinite = rememberInfiniteTransition(label = "homeBgAnim")
+    val animPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283185f,
+        animationSpec = infiniteRepeatable(tween(9000), RepeatMode.Restart),
+        label = "bgPhase"
+    )
+
+    val isCustomDarkBg = state.homeBgMode in listOf("aurora", "waves", "particles", "ocean", "forest", "image")
+    val heroText = if (isCustomDarkBg) Color(0xFFF8FAFC) else colors.textPrimary
+    val heroSub = if (isCustomDarkBg) Color(0xFFCBD5E1) else colors.textSecondary
+    val cardSurface = if (isCustomDarkBg) Color(0xCC181B20) else colors.surface
+
+    Box(modifier = Modifier.fillMaxSize().background(colors.bg)) {
+        // Background Layer
+        when (state.homeBgMode) {
+            "image" -> {
+                if (customBgBitmap != null) {
+                    Image(
+                        bitmap = customBgBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(modifier = Modifier.fillMaxSize().background(Color(0x660B0E12)))
+                }
+            }
+            "ocean" -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color(0xFF0E293D), Color(0xFF174A66), Color(0xFF0B1C28)))
+                    )
+                )
+            }
+            "forest" -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color(0xFF102A22), Color(0xFF1B4332), Color(0xFF0B1D17)))
+                    )
+                )
+            }
+            "aurora", "waves", "particles" -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = if (state.isDarkTheme || isCustomDarkBg) {
+                                listOf(Color(0xFF10161D), Color(0xFF14222D), Color(0xFF0F1419))
+                            } else {
+                                listOf(Color(0xFFE8F1F8), Color(0xFFDCEBF5), Color(0xFFF2F6FA))
+                            }
+                        )
+                    )
+                    val w = size.width
+                    val h = size.height
+                    when (state.homeBgMode) {
+                        "aurora" -> {
+                            val x1 = w * (0.28f + 0.18f * kotlin.math.cos(animPhase))
+                            val y1 = h * (0.25f + 0.10f * kotlin.math.sin(animPhase))
+                            val x2 = w * (0.72f + 0.16f * kotlin.math.sin(animPhase))
+                            val y2 = h * (0.62f + 0.12f * kotlin.math.cos(animPhase))
+                            drawCircle(
+                                brush = Brush.radialGradient(listOf(Color(0x552A7DA8), Color.Transparent), Offset(x1, y1), w * 0.65f),
+                                radius = w * 0.65f,
+                                center = Offset(x1, y1)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(listOf(Color(0x442E8B6E), Color.Transparent), Offset(x2, y2), w * 0.6f),
+                                radius = w * 0.6f,
+                                center = Offset(x2, y2)
+                            )
+                        }
+                        "waves" -> {
+                            for (i in 0..3) {
+                                val cy = h * (0.35f + i * 0.16f) + 26f * kotlin.math.sin(animPhase + i)
+                                drawCircle(
+                                    color = Color(0x223B82A6),
+                                    radius = w * (0.55f + i * 0.1f),
+                                    center = Offset(w * 0.5f + 40f * kotlin.math.cos(animPhase + i), cy)
+                                )
+                            }
+                        }
+                        "particles" -> {
+                            for (i in 0..17) {
+                                val px = ((i * 73f + animPhase * 28f * ((i % 3) + 1)) % w)
+                                val py = ((i * 119f + kotlin.math.sin(animPhase + i) * 30f + h) % h)
+                                drawCircle(
+                                    color = Color(0x448CC8E8),
+                                    radius = 3.5f + (i % 4) * 1.8f,
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {}
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top actions bar (Rewards / Personalizar)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_launcher_parrot),
-                        contentDescription = "Parrot",
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Text(
-                        text = "Parrot · Inicio",
-                        color = colors.textPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.primarySoft)
-                        .clickable { viewModel.navigateActiveTab("https://rewards.bing.com") }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("Rewards", color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        } else {
-            Image(
-                painter = painterResource(id = R.drawable.ic_launcher_parrot),
-                contentDescription = "Parrot",
-                modifier = Modifier.size(64.dp)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "Parrot",
-                color = colors.textPrimary,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(colors.surface)
-                .padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = VectorIcons.SearchLens,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
-                cursorBrush = SolidColor(colors.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(
-                    onGo = {
-                        if (query.isNotBlank()) viewModel.navigateActiveTab(query)
+                    if (isEdge) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_parrot),
+                            contentDescription = "Parrot",
+                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Text("Parrot · Inicio", color = heroText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cardSurface)
+                                .clickable { viewModel.navigateActiveTab("https://rewards.bing.com") }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("Rewards", color = heroText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                ),
-                decorationBox = { inner ->
-                    if (query.isEmpty()) {
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (editPins) colors.primary else cardSurface)
+                            .clickable { editPins = !editPins }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
                         Text(
-                            text = "Buscar en ${state.searchEngine.label} o escribir URL",
-                            color = colors.textSecondary,
-                            fontSize = 14.sp
+                            if (editPins) "Listo" else "Editar",
+                            color = if (editPins) Color.White else heroText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                    inner()
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (showCustomize) colors.primary else cardSurface)
+                            .clickable { showCustomize = !showCustomize }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            "Personalizar",
+                            color = if (showCustomize) Color.White else heroText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
 
-        Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(if (isEdge) 16.dp else 28.dp))
 
-        state.bookmarks.take(8).chunked(4).forEach { rowBms ->
+            if (!isEdge) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_launcher_parrot),
+                    contentDescription = "Parrot",
+                    modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Parrot",
+                    color = heroText,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            // Search pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cardSurface)
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                rowBms.forEach { bm ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isEdge) colors.surface else Color.Transparent)
-                            .clickable { viewModel.navigateActiveTab(bm.url) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(if (isEdge) 12.dp else 22.dp))
-                                .background(colors.surfaceMuted),
-                            contentAlignment = Alignment.Center
-                        ) {
+                Icon(
+                    imageVector = VectorIcons.SearchLens,
+                    contentDescription = null,
+                    tint = heroSub,
+                    modifier = Modifier.size(20.dp)
+                )
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = heroText, fontSize = 15.sp),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = { if (query.isNotBlank()) viewModel.navigateActiveTab(query) }
+                    ),
+                    decorationBox = { inner ->
+                        if (query.isEmpty()) {
                             Text(
-                                text = bm.title.take(1).uppercase(),
-                                color = colors.primary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "Buscar en ${state.searchEngine.label} o escribir URL",
+                                color = heroSub,
+                                fontSize = 14.sp
                             )
                         }
-                        Text(
-                            text = bm.title,
-                            color = colors.textPrimary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        inner()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Pinned sites grid with real website favicons + Pin/Unpin
+            val sites = state.pinnedSites
+            val rows = sites.chunked(4)
+            rows.forEach { rowBms ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowBms.forEach { bm ->
+                        val host = runCatching { Uri.parse(bm.url).host.orEmpty() }.getOrDefault("")
+                        val fav = state.homeFavicons[host]
+                        Box(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isEdge || isCustomDarkBg) cardSurface else Color.Transparent)
+                                    .clickable { viewModel.navigateActiveTab(bm.url) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(if (isEdge) 12.dp else 22.dp))
+                                        .background(if (isCustomDarkBg) Color(0xFF232830) else colors.surfaceMuted),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (fav != null) {
+                                        Image(
+                                            bitmap = fav,
+                                            contentDescription = bm.title,
+                                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
+                                        )
+                                    } else {
+                                        Text(
+                                            text = bm.title.take(1).uppercase(),
+                                            color = colors.primary,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = bm.title,
+                                    color = heroText,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (editPins) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFFDC2626))
+                                        .clickable { viewModel.unpinHomeSite(bm.url) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = VectorIcons.CloseIcon,
+                                        contentDescription = "Desanclar",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    repeat(4 - rowBms.size) { Spacer(modifier = Modifier.weight(1f)) }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // "+ Anclar sitio" button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cardSurface)
+                        .clickable { showAddPin = !showAddPin }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("+ Anclar sitio", color = heroText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            AnimatedVisibility(visible = showAddPin) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Anclar acceso directo", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    BasicTextField(
+                        value = newPinTitle,
+                        onValueChange = { newPinTitle = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                        cursorBrush = SolidColor(colors.primary),
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.surfaceMuted).padding(10.dp)
+                            ) {
+                                if (newPinTitle.isEmpty()) Text("Nombre (ej. Spotify)", color = colors.textSecondary, fontSize = 13.sp)
+                                inner()
+                            }
+                        }
+                    )
+                    BasicTextField(
+                        value = newPinUrl,
+                        onValueChange = { newPinUrl = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                        cursorBrush = SolidColor(colors.primary),
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.surfaceMuted).padding(10.dp)
+                            ) {
+                                if (newPinUrl.isEmpty()) Text("URL (ej. https://open.spotify.com)", color = colors.textSecondary, fontSize = 13.sp)
+                                inner()
+                            }
+                        }
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        FlatButton(
+                            modifier = Modifier.weight(1f),
+                            text = "Cancelar",
+                            icon = VectorIcons.CloseIcon,
+                            bg = colors.surfaceMuted,
+                            fg = colors.textPrimary,
+                            onClick = { showAddPin = false }
+                        )
+                        FlatButton(
+                            modifier = Modifier.weight(1f),
+                            text = "Anclar",
+                            icon = VectorIcons.BookmarkStar,
+                            bg = colors.primary,
+                            fg = Color.White,
+                            onClick = {
+                                if (newPinUrl.isNotBlank()) {
+                                    viewModel.pinHomeSite(newPinTitle, newPinUrl)
+                                    newPinTitle = ""
+                                    newPinUrl = ""
+                                    showAddPin = false
+                                }
+                            }
                         )
                     }
                 }
             }
+
+            // Personalizar Inicio panel (Themes, Animated Backgrounds, Gallery Image, Chrome/Edge style)
+            AnimatedVisibility(visible = showCustomize) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(colors.surface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Personalizar Inicio de Parrot", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+
+                    Text("Estilo de inicio", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("chrome" to "Chrome", "edge" to "Edge").forEach { (key, label) ->
+                            val sel = state.homeStyle == key
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (sel) colors.primarySoft else colors.surfaceMuted)
+                                    .clickable { viewModel.setHomeStyle(key) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(label, color = if (sel) colors.primary else colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    Text("Fondo del menú principal", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    val bgModes = listOf(
+                        "aurora" to "Aurora",
+                        "waves" to "Ondas",
+                        "particles" to "Partículas",
+                        "ocean" to "Océano",
+                        "forest" to "Bosque",
+                        "solid" to "Sólido"
+                    )
+                    bgModes.chunked(3).forEach { r ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            r.forEach { (id, lbl) ->
+                                val sel = state.homeBgMode == id
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) colors.primarySoft else colors.surfaceMuted)
+                                        .clickable { viewModel.setHomeBgMode(id) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(lbl, color = if (sel) colors.primary else colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                    FlatButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = "Elegir imagen de galería",
+                        icon = VectorIcons.PlusIcon,
+                        bg = colors.surfaceMuted,
+                        fg = colors.textPrimary,
+                        onClick = { bgPicker.launch("image/*") }
+                    )
+
+                    Text("Tema de barra superior (Chrome / Edge)", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    val themes = listOf(
+                        Triple("default", "Base", 0L),
+                        Triple("ocean", "Océano", 0xFF14384E),
+                        Triple("forest", "Bosque", 0xFF173A2E),
+                        Triple("graphite", "Grafito", 0xFF23262C),
+                        Triple("sky", "Cielo", 0xFF224E6E),
+                        Triple("rose", "Rosa", 0xFF5A2A3B)
+                    )
+                    themes.chunked(3).forEach { r ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            r.forEach { (tid, lbl, hex) ->
+                                val sel = state.homeThemeId == tid
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) colors.primarySoft else colors.surfaceMuted)
+                                        .clickable { viewModel.setHomeTheme(tid, hex) }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(lbl, color = if (sel) colors.primary else colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
