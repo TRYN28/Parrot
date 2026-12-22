@@ -70,6 +70,10 @@ data class BrowserUiState(
     val homeThemeId: String = "default",
     val homeBgMode: String = "aurora",
     val homeBgImagePath: String = "",
+    val homeBgMediaUrl: String = "",
+    val homeBgMediaType: String = "",
+    val homeBgMuted: Boolean = true,
+    val homeBgOrientationHint: String? = null,
     val themeFrameColorHex: Long = 0L,
     val pinnedSites: List<BookmarkItem> = defaultBookmarks(),
     val homeFavicons: Map<String, ImageBitmap> = emptyMap(),
@@ -507,22 +511,166 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setHomeBgMode(mode: String) {
         prefs.edit().putString("home_bg_mode", mode).apply()
-        _uiState.update { it.copy(homeBgMode = mode) }
+        _uiState.update { it.copy(homeBgMode = mode, homeBgOrientationHint = null) }
+    }
+
+    fun setHomeBgMuted(muted: Boolean) {
+        prefs.edit().putBoolean("home_bg_muted", muted).apply()
+        _uiState.update { it.copy(homeBgMuted = muted) }
+    }
+
+    private fun extractDominantThemeColorHex(bmp: Bitmap): Long {
+        val scaled = Bitmap.createScaledBitmap(bmp, 16, 16, true)
+        var rSum = 0L
+        var gSum = 0L
+        var bSum = 0L
+        var cnt = 0L
+        for (y in 0 until 16) {
+            for (x in 0 until 16) {
+                val p = scaled.getPixel(x, y)
+                val a = (p ushr 24) and 0xFF
+                if (a < 40) continue
+                rSum += (p ushr 16) and 0xFF
+                gSum += (p ushr 8) and 0xFF
+                bSum += p and 0xFF
+                cnt++
+            }
+        }
+        if (cnt == 0L) return 0xFF1A222B
+        val r = ((rSum / cnt) * 0.30 + 16).toInt().coerceIn(14, 95)
+        val g = ((gSum / cnt) * 0.30 + 16).toInt().coerceIn(14, 95)
+        val b = ((bSum / cnt) * 0.30 + 18).toInt().coerceIn(16, 105)
+        return (0xFFL shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
+    }
+
+    fun setHomeBgFromUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return
+        val norm = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed else "https://$trimmed"
+        val low = norm.lowercase()
+        val mType = when {
+            low.contains("youtube.com/watch") || low.contains("youtu.be/") || low.contains("youtube.com/shorts/") -> "youtube"
+            low.endsWith(".mp4") || low.endsWith(".webm") || low.endsWith(".mov") || low.contains(".mp4?") || low.contains(".webm?") -> "video"
+            low.endsWith(".gif") || low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".webp") || low.contains(".gif?") || low.contains(".webp?") -> "image"
+            else -> "web"
+        }
+        val hint = if (mType == "youtube" && !low.contains("/shorts/")) {
+            "Este enlace de YouTube es horizontal. En Android se recomienda un enlace vertical (ej. Shorts) para mejor ajuste."
+        } else null
+        prefs.edit()
+            .putString("home_bg_mode", "media")
+            .putString("home_bg_media_url", norm)
+            .putString("home_bg_media_type", mType)
+            .apply()
+        _uiState.update {
+            it.copy(
+                homeBgMode = "media",
+                homeBgMediaUrl = norm,
+                homeBgMediaType = mType,
+                homeBgOrientationHint = hint
+            )
+        }
+        // Auto-detect dominant color from YouTube thumbnail or image URL
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val sampleUrl = if (mType == "youtube") {
+                    val uri = Uri.parse(norm)
+                    val vid = when {
+                        uri.host?.contains("youtu.be") == true -> uri.pathSegments.firstOrNull()
+                        uri.path?.contains("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+                        else -> uri.getQueryParameter("v")
+                    }.orEmpty()
+                    if (vid.isNotBlank()) "https://i.ytimg.com/vi/$vid/hqdefault.jpg" else ""
+                } else if (mType == "image") norm else ""
+                if (sampleUrl.isNotBlank()) {
+                    val conn = URL(sampleUrl).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 7000
+                    conn.readTimeout = 7000
+                    if (conn.responseCode in 200..299) {
+                        val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                        if (bmp != null) {
+                            val frameHex = extractDominantThemeColorHex(bmp)
+                            val imgHint = if (mType == "image" && bmp.width > bmp.height * 1.15f) {
+                                "Esta imagen/GIF es horizontal. En Android se recomienda un fondo vertical para mejor ajuste."
+                            } else hint
+                            setHomeTheme("auto_wallpaper", frameHex)
+                            _uiState.update { it.copy(homeBgOrientationHint = imgHint) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun setHomeBgImageFromUri(uri: Uri) {
         val app = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val dest = File(app.filesDir, "home_bg_custom.jpg")
+                val mime = app.contentResolver.getType(uri).orEmpty().lowercase()
+                val isVideo = mime.startsWith("video/")
+                val ext = when {
+                    mime.contains("mp4") -> "mp4"
+                    mime.contains("webm") -> "webm"
+                    mime.contains("gif") -> "gif"
+                    mime.contains("webp") -> "webp"
+                    mime.contains("png") -> "png"
+                    isVideo -> "mp4"
+                    else -> "jpg"
+                }
+                app.filesDir.listFiles()?.filter { it.name.startsWith("home_bg_media.") }?.forEach { it.delete() }
+                val dest = File(app.filesDir, "home_bg_media.$ext")
                 app.contentResolver.openInputStream(uri)?.use { inp ->
                     dest.outputStream().use { out -> inp.copyTo(out) }
                 }
+                var hint: String? = null
+                var autoFrameHex: Long? = null
+                if (isVideo) {
+                    val mmr = android.media.MediaMetadataRetriever()
+                    runCatching {
+                        mmr.setDataSource(dest.absolutePath)
+                        val w = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                        val h = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                        val rot = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                        val effW = if (rot == 90 || rot == 270) h else w
+                        val effH = if (rot == 90 || rot == 270) w else h
+                        if (effW > effH && effW > 0 && effH > 0) {
+                            hint = "Este video es horizontal. En Android se recomienda subir un video vertical para mejor ajuste."
+                        }
+                        val frame = mmr.getFrameAtTime(0)
+                        if (frame != null) {
+                            autoFrameHex = extractDominantThemeColorHex(frame)
+                        }
+                    }
+                    runCatching { mmr.release() }
+                } else {
+                    val bmp = BitmapFactory.decodeFile(dest.absolutePath)
+                    if (bmp != null) {
+                        if (bmp.width > bmp.height * 1.15f) {
+                            hint = "Esta imagen/GIF es horizontal. En Android se recomienda formato vertical para mejor ajuste."
+                        }
+                        autoFrameHex = extractDominantThemeColorHex(bmp)
+                    }
+                }
+                val fileUrl = "file://${dest.absolutePath}?t=${System.currentTimeMillis()}"
+                val mType = if (isVideo) "video" else "image"
                 prefs.edit()
                     .putString("home_bg_image_path", dest.absolutePath)
-                    .putString("home_bg_mode", "image")
+                    .putString("home_bg_media_url", fileUrl)
+                    .putString("home_bg_media_type", mType)
+                    .putString("home_bg_mode", "media")
                     .apply()
-                _uiState.update { it.copy(homeBgImagePath = dest.absolutePath, homeBgMode = "image") }
+                if (autoFrameHex != null) {
+                    setHomeTheme("auto_wallpaper", autoFrameHex!!)
+                }
+                _uiState.update {
+                    it.copy(
+                        homeBgImagePath = dest.absolutePath,
+                        homeBgMediaUrl = fileUrl,
+                        homeBgMediaType = mType,
+                        homeBgMode = "media",
+                        homeBgOrientationHint = hint
+                    )
+                }
             }
         }
     }
@@ -632,6 +780,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val hTheme = prefs.getString("home_theme_id", "default") ?: "default"
         val hBg = prefs.getString("home_bg_mode", "aurora") ?: "aurora"
         val hBgImg = prefs.getString("home_bg_image_path", "") ?: ""
+        val hBgMediaUrl = prefs.getString("home_bg_media_url", "") ?: ""
+        val hBgMediaType = prefs.getString("home_bg_media_type", "") ?: ""
+        val hBgMuted = prefs.getBoolean("home_bg_muted", true)
         val hFrame = prefs.getLong("theme_frame_hex", 0L)
         val savedPinned = loadPinnedSites()
 
@@ -650,6 +801,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             homeThemeId = hTheme,
             homeBgMode = hBg,
             homeBgImagePath = hBgImg,
+            homeBgMediaUrl = hBgMediaUrl,
+            homeBgMediaType = hBgMediaType,
+            homeBgMuted = hBgMuted,
             themeFrameColorHex = hFrame,
             pinnedSites = savedPinned,
             youtubeHwAccel = ytHw,

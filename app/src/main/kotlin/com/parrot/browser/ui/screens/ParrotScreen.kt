@@ -2068,9 +2068,10 @@ private fun ParrotAndroidHomeScreen(
     var showAddPin by remember { mutableStateOf(false) }
     var newPinTitle by remember { mutableStateOf("") }
     var newPinUrl by remember { mutableStateOf("") }
+    var bgUrlInput by remember { mutableStateOf("") }
     val isEdge = state.homeStyle == "edge"
 
-    val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.setHomeBgImageFromUri(uri)
     }
 
@@ -2088,14 +2089,77 @@ private fun ParrotAndroidHomeScreen(
         label = "bgPhase"
     )
 
-    val isCustomDarkBg = state.homeBgMode in listOf("aurora", "waves", "particles", "ocean", "forest", "image")
+    val isCustomDarkBg = state.homeBgMode in listOf("aurora", "waves", "particles", "ocean", "forest", "image", "media")
     val heroText = if (isCustomDarkBg) Color(0xFFF8FAFC) else colors.textPrimary
     val heroSub = if (isCustomDarkBg) Color(0xFFCBD5E1) else colors.textSecondary
     val cardSurface = if (isCustomDarkBg) Color(0xCC181B20) else colors.surface
 
     Box(modifier = Modifier.fillMaxSize().background(colors.bg)) {
-        // Background Layer
+        // Background Layer (strictly contained inside Home screen only!)
         when (state.homeBgMode) {
+            "media" -> {
+                if (state.homeBgMediaUrl.isNotBlank()) {
+                    val mUrl = state.homeBgMediaUrl
+                    val mType = state.homeBgMediaType
+                    val muted = state.homeBgMuted
+                    key(mUrl, mType, muted) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                android.webkit.WebView(ctx).apply {
+                                    setBackgroundColor(android.graphics.Color.BLACK)
+                                    isClickable = false
+                                    isFocusable = false
+                                    isFocusableInTouchMode = false
+                                    setOnTouchListener { _, _ -> true }
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        allowFileAccess = true
+                                        allowContentAccess = true
+                                        mediaPlaybackRequiresUserGesture = false
+                                        loadWithOverviewMode = true
+                                        useWideViewPort = true
+                                    }
+                                    val html = when (mType) {
+                                        "video" -> """
+                                            <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
+                                            <video autoplay loop playsinline ${if (muted) "muted" else ""} src="$mUrl" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;"></video>
+                                            </body></html>
+                                        """.trimIndent()
+                                        "youtube" -> {
+                                            val uri = runCatching { Uri.parse(mUrl) }.getOrNull()
+                                            val vid = when {
+                                                uri?.host?.contains("youtu.be") == true -> uri.pathSegments.firstOrNull()
+                                                uri?.path?.contains("/shorts/") == true -> uri.pathSegments.getOrNull(1)
+                                                else -> uri?.getQueryParameter("v")
+                                            }.orEmpty()
+                                            val mFlag = if (muted) 1 else 0
+                                            """
+                                            <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
+                                            <iframe src="https://www.youtube.com/embed/$vid?autoplay=1&loop=1&playlist=$vid&controls=0&rel=0&modestbranding=1&playsinline=1&mute=$mFlag" allow="autoplay; encrypted-media" style="position:fixed;top:50%;left:50%;width:177.78vh;min-width:100vw;height:56.25vw;min-height:100vh;transform:translate(-50%,-50%);border:0;"></iframe>
+                                            </body></html>
+                                            """.trimIndent()
+                                        }
+                                        "web" -> ""
+                                        else -> """
+                                            <!doctype html><html><body style="margin:0;background:#000;overflow:hidden;">
+                                            <img src="$mUrl" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;" />
+                                            </body></html>
+                                        """.trimIndent()
+                                    }
+                                    if (mType == "web") {
+                                        loadUrl(mUrl)
+                                    } else {
+                                        loadDataWithBaseURL("https://www.youtube.com/", html, "text/html", "utf-8", null)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxSize().background(Color(0x550B0E12)))
+                }
+            }
             "image" -> {
                 if (customBgBitmap != null) {
                     Image(
@@ -2530,12 +2594,90 @@ private fun ParrotAndroidHomeScreen(
                     }
                     FlatButton(
                         modifier = Modifier.fillMaxWidth(),
-                        text = "Elegir imagen de galería",
+                        text = "Subir video, GIF o imagen",
                         icon = VectorIcons.PlusIcon,
                         bg = colors.surfaceMuted,
                         fg = colors.textPrimary,
-                        onClick = { bgPicker.launch("image/*") }
+                        onClick = { bgPicker.launch(arrayOf("image/*", "video/*")) }
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicTextField(
+                            value = bgUrlInput,
+                            onValueChange = { bgUrlInput = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 12.5.sp),
+                            cursorBrush = SolidColor(colors.primary),
+                            decorationBox = { inner ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceMuted)
+                                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                                ) {
+                                    if (bgUrlInput.isEmpty()) Text("Enlace YouTube, video, GIF o web...", color = colors.textSecondary, fontSize = 12.sp)
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.primary)
+                                .clickable {
+                                    if (bgUrlInput.isNotBlank()) {
+                                        viewModel.setHomeBgFromUrl(bgUrlInput)
+                                        bgUrlInput = ""
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text("Usar", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (state.homeBgMuted) colors.surfaceMuted else colors.primarySoft)
+                            .clickable { viewModel.setHomeBgMuted(!state.homeBgMuted) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Sonido del fondo (solo fondo)",
+                            color = if (state.homeBgMuted) colors.textPrimary else colors.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (state.homeBgMuted) "Apagado" else "Encendido",
+                            color = if (state.homeBgMuted) colors.textSecondary else colors.primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!state.homeBgOrientationHint.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.primarySoft)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                state.homeBgOrientationHint,
+                                color = colors.primary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
 
                     Text("Tema de barra superior (Chrome / Edge)", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     val themes = listOf(
