@@ -119,6 +119,58 @@ object ParrotNativeShield {
             }, 1000);
           }
 
+          // UNIVERSAL (TODOS LOS 5 MODOS): Clic inmediato en "Saltar anuncio" (incluye anuncios de reloj circular)
+          (function(){
+            var SKIP_TEXT_RE = /^\s*(saltar(\s+anuncio(s)?)?|omitir(\s+anuncio)?|skip(\s+ad(s)?)?)\s*$/i;
+            var SKIP_SEL = 'button.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button-slot button, .ytp-ad-skip-button-container button, button[id^="skip-button"], .ytp-ad-survey-interstitial-skip-button, [class*="skip-ad-button"]';
+            function fireRealClick(el) {
+              try {
+                if (!el) return false;
+                el.disabled = false;
+                try { el.removeAttribute('disabled'); } catch(_){}
+                var r = el.getBoundingClientRect();
+                if (r.width === 0 && r.height === 0) return false;
+                var opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+                try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch(_){}
+                try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch(_){}
+                try { el.dispatchEvent(new PointerEvent('pointerup', opts)); } catch(_){}
+                try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch(_){}
+                try { el.dispatchEvent(new MouseEvent('click', opts)); } catch(_){}
+                try { el.click(); } catch(_){}
+                return true;
+              } catch(_) { return false; }
+            }
+            var lastSkipAt = 0;
+            setInterval(function(){
+              if (window.__parrotNativeShieldMode !== MODE) return;
+              try {
+                if (location.hostname.toLowerCase().indexOf('youtube.com') < 0) return;
+                var now = Date.now();
+                if (now - lastSkipAt < 250) return;
+                var found = document.querySelector(SKIP_SEL);
+                if (!found) {
+                  var root = document.querySelector('#movie_player, .html5-video-player, #player-container-id, ytm-player') || document.body;
+                  if (root) {
+                    var btns = root.querySelectorAll('button, [role="button"]');
+                    for (var i = 0; i < btns.length; i++) {
+                      var b = btns[i];
+                      var txt = (b.textContent || '').trim();
+                      var aria = (b.getAttribute('aria-label') || '').trim();
+                      if ((txt && SKIP_TEXT_RE.test(txt)) || (aria && SKIP_TEXT_RE.test(aria))) {
+                        found = b;
+                        break;
+                      }
+                    }
+                  }
+                }
+                if (found && fireRealClick(found)) {
+                  lastSkipAt = now;
+                  report(1);
+                }
+              } catch(_){}
+            }, 150);
+          })();
+
           // MODO 1, 4 y 5: Salto de anuncios YouTube (Modo 1/5 con pantalla oscura x16; Modo 4 fantasma directo)
           if (MODE === 1 || MODE === 4 || MODE === 5) {
             var inAd = false, wasMuted = false, ov = null;
