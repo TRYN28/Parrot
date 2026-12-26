@@ -83,6 +83,7 @@ data class BrowserUiState(
     val backgroundPlaybackEnabled: Boolean = true,
     val autoPipOnLeave: Boolean = true,
     val isInPipMode: Boolean = false,
+    val isFullscreenMode: Boolean = false,
     val isPipPlaying: Boolean = false,
     val hasActiveMedia: Boolean = false,
     val isMediaMuted: Boolean = false,
@@ -731,9 +732,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadHomeFavicons() {
-        val sites = _uiState.value.pinnedSites
-        sites.forEach { site ->
-            val host = runCatching { Uri.parse(site.url).host.orEmpty() }.getOrDefault("")
+        val domains = _uiState.value.pinnedSites.mapNotNull { site ->
+            runCatching { Uri.parse(site.url).host.orEmpty() }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+        ensureFaviconsForDomains(domains)
+    }
+
+    fun ensureFaviconsForDomains(domains: List<String>) {
+        domains.distinct().forEach { rawHost ->
+            val host = rawHost.trim().lowercase()
             if (host.isBlank() || _uiState.value.homeFavicons.containsKey(host)) return@forEach
             viewModelScope.launch(Dispatchers.IO) {
                 val bmp = runCatching {
@@ -741,7 +748,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         .openConnection() as HttpURLConnection
                     conn.connectTimeout = 6000
                     conn.readTimeout = 6000
-                    conn.setRequestProperty("User-Agent", "ParrotBrowser/2.1")
+                    conn.setRequestProperty("User-Agent", "ParrotBrowser/2.8")
                     if (conn.responseCode in 200..299) {
                         conn.inputStream.use { BitmapFactory.decodeStream(it) }
                     } else null
@@ -750,6 +757,284 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { st -> st.copy(homeFavicons = st.homeFavicons + (host to bmp.asImageBitmap())) }
                 }
             }
+        }
+    }
+
+    fun toggleFullscreenMode() {
+        _uiState.update { it.copy(isFullscreenMode = !it.isFullscreenMode) }
+    }
+
+    fun setFullscreenMode(enabled: Boolean) {
+        _uiState.update { it.copy(isFullscreenMode = enabled) }
+    }
+
+    private fun splitCsvLine(line: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            if (c == '"') {
+                if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                    cur.append('"')
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            } else if (c == ',' && !inQuotes) {
+                out.add(cur.toString())
+                cur.setLength(0)
+            } else {
+                cur.append(c)
+            }
+            i++
+        }
+        out.add(cur.toString())
+        return out
+    }
+
+    fun importPasswordsFromCsvUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching {
+                val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("No se pudo leer el archivo CSV.")
+                val lines = text.lines().filter { it.isNotBlank() }
+                if (lines.isEmpty()) error("El archivo CSV está vacío.")
+                val headers = splitCsvLine(lines.first()).map { it.trim().trimStart('\uFEFF').lowercase() }
+                val urlIdx = headers.indexOfFirst { it in listOf("url", "origin", "site") }
+                val userIdx = headers.indexOfFirst { it in listOf("username", "user", "email", "login") }
+                val passIdx = headers.indexOfFirst { it in listOf("password", "pass") }
+                val nameIdx = headers.indexOfFirst { it in listOf("name", "title", "note") }
+                if (userIdx < 0 || passIdx < 0) error("El CSV no contiene columnas 'username' y 'password'.")
+
+                val existing = _uiState.value.credentials.toMutableList()
+                var added = 0
+                val domains = mutableListOf<String>()
+                for (i in 1 until lines.size) {
+                    val cols = splitCsvLine(lines[i])
+                    val user = cols.getOrNull(userIdx)?.trim().orEmpty()
+                    val pass = cols.getOrNull(passIdx).orEmpty()
+                    if (user.isBlank() || pass.isBlank()) continue
+                    val rawUrl = if (urlIdx >= 0) cols.getOrNull(urlIdx).orEmpty() else ""
+                    val site = rawUrl.substringAfter("://").substringBefore("/").trim().lowercase()
+                    if (site.isBlank()) continue
+                    val note = if (nameIdx >= 0) cols.getOrNull(nameIdx)?.trim().orEmpty() else ""
+                    if (existing.none { it.site.equals(site, true) && it.username.equals(user, true) }) {
+                        existing.add(SavedCredential(UUID.randomUUID().toString(), site, user, pass, note))
+                        domains.add(site)
+                        added++
+                    }
+                }
+                saveCredentials(existing)
+                _uiState.update { it.copy(credentials = existing) }
+                ensureFaviconsForDomains(domains)
+                "Se importaron $added contraseñas clasificadas por sitio web."
+            }.getOrElse { it.message ?: "Error al importar el CSV." }
+            _uiState.update { it.copy(statusMessage = msg) }
+        }
+    }
+
+    fun importSessionCookiesFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching {
+                val raw = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("No se pudo leer el archivo.")
+                val trimmed = raw.trim()
+                val cm = CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+                var added = 0
+                val cookiesArr = when {
+                    trimmed.startsWith("{") -> {
+                        val obj = JSONObject(trimmed)
+                        obj.optJSONArray("bookmarks")?.let { bArr ->
+                            val curBms = _uiState.value.bookmarks.toMutableList()
+                            for (i in 0 until bArr.length()) {
+                                val b = bArr.getJSONObject(i)
+                                val u = b.optString("url")
+                                val t = b.optString("title", u)
+                                if (u.startsWith("http") && curBms.none { it.url.equals(u, true) }) {
+                                    curBms.add(BookmarkItem(t, u))
+                                }
+                            }
+                            saveBookmarks(curBms)
+                            _uiState.update { it.copy(bookmarks = curBms) }
+                        }
+                        obj.optJSONArray("cookies")
+                    }
+                    trimmed.startsWith("[") -> JSONArray(trimmed)
+                    else -> null
+                }
+                if (cookiesArr != null) {
+                    for (i in 0 until cookiesArr.length()) {
+                        val c = cookiesArr.getJSONObject(i)
+                        val name = c.optString("name").trim()
+                        val value = c.optString("value")
+                        val domain = c.optString("domain").trim()
+                        val path = c.optString("path", "/").ifBlank { "/" }
+                        val secure = c.optBoolean("secure", false)
+                        val httpOnly = c.optBoolean("httpOnly", c.optBoolean("http_only", false))
+                        if (name.isBlank() || domain.isBlank()) continue
+                        val cleanHost = domain.trimStart('.')
+                        val url = "${if (secure) "https" else "http"}://$cleanHost$path"
+                        val sb = StringBuilder("$name=$value; Domain=$domain; Path=$path")
+                        if (secure) sb.append("; Secure")
+                        if (httpOnly) sb.append("; HttpOnly")
+                        cm.setCookie(url, sb.toString())
+                        added++
+                    }
+                } else {
+                    // Netscape cookies.txt
+                    trimmed.lines().forEach { line ->
+                        val l = line.trim()
+                        if (l.isEmpty() || (l.startsWith("#") && !l.startsWith("#HttpOnly_"))) return@forEach
+                        val httpOnly = l.startsWith("#HttpOnly_")
+                        val cols = l.removePrefix("#HttpOnly_").split('\t')
+                        if (cols.size >= 7) {
+                            val domain = cols[0].trim()
+                            val path = cols[2].trim().ifBlank { "/" }
+                            val secure = cols[3].trim().equals("TRUE", true)
+                            val name = cols[5].trim()
+                            val value = cols[6]
+                            if (domain.isNotBlank() && name.isNotBlank()) {
+                                val url = "${if (secure) "https" else "http"}://${domain.trimStart('.')}$path"
+                                val sb = StringBuilder("$name=$value; Domain=$domain; Path=$path")
+                                if (secure) sb.append("; Secure")
+                                if (httpOnly) sb.append("; HttpOnly")
+                                cm.setCookie(url, sb.toString())
+                                added++
+                            }
+                        }
+                    }
+                }
+                cm.flush()
+                if (added == 0) error("No se encontraron cookies válidas (usa JSON o cookies.txt).")
+                Handler(Looper.getMainLooper()).post { reload() }
+                "Se importaron $added cookies de sesión en Parrot Android."
+            }.getOrElse { it.message ?: "No se pudo importar las cookies." }
+            _uiState.update { it.copy(statusMessage = msg) }
+        }
+    }
+
+    fun exportSessionCookiesToUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching {
+                val st = _uiState.value
+                val cm = CookieManager.getInstance()
+                val hosts = (listOf(st.activeTab.url, "https://www.google.com", "https://www.youtube.com", "https://accounts.google.com") +
+                    st.bookmarks.map { it.url } + st.pinnedSites.map { it.url }).distinct()
+                val cookiesArr = JSONArray()
+                hosts.forEach { u ->
+                    val host = runCatching { Uri.parse(u).host.orEmpty() }.getOrDefault("")
+                    if (host.isBlank()) return@forEach
+                    val raw = cm.getCookie(u).orEmpty()
+                    raw.split(";").forEach { pair ->
+                        val idx = pair.indexOf('=')
+                        if (idx > 0) {
+                            val k = pair.substring(0, idx).trim()
+                            val v = pair.substring(idx + 1).trim()
+                            if (k.isNotBlank()) {
+                                cookiesArr.put(
+                                    JSONObject()
+                                        .put("name", k)
+                                        .put("value", v)
+                                        .put("domain", ".$host")
+                                        .put("path", "/")
+                                        .put("secure", u.startsWith("https"))
+                                        .put("httpOnly", false)
+                                )
+                            }
+                        }
+                    }
+                }
+                val bmsArr = JSONArray()
+                st.bookmarks.forEach { b -> bmsArr.put(JSONObject().put("title", b.title).put("url", b.url)) }
+                val bundle = JSONObject()
+                    .put("format", "parrot-session-v1")
+                    .put("exported_from", "Parrot Android")
+                    .put("exported_at", System.currentTimeMillis() / 1000L)
+                    .put("bookmarks", bmsArr)
+                    .put("cookies", cookiesArr)
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bundle.toString(2).toByteArray(Charsets.UTF_8))
+                } ?: error("No se pudo escribir el archivo.")
+                "Sesión exportada (${cookiesArr.length()} cookies y ${bmsArr.length()} marcadores)."
+            }.getOrElse { it.message ?: "Error exportando sesión." }
+            _uiState.update { it.copy(statusMessage = msg) }
+        }
+    }
+
+    fun exportFullBackupToUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching {
+                val st = _uiState.value
+                val credsArr = JSONArray()
+                st.credentials.forEach { c ->
+                    credsArr.put(JSONObject().put("id", c.id).put("site", c.site).put("username", c.username).put("password", c.password).put("note", c.note))
+                }
+                val bmsArr = JSONArray()
+                st.bookmarks.forEach { b -> bmsArr.put(JSONObject().put("title", b.title).put("url", b.url)) }
+                val pinsArr = JSONArray()
+                st.pinnedSites.forEach { b -> pinsArr.put(JSONObject().put("title", b.title).put("url", b.url)) }
+                val backup = JSONObject()
+                    .put("format", "parrot-android-backup-v1")
+                    .put("credentials", credsArr)
+                    .put("bookmarks", bmsArr)
+                    .put("pinned_sites", pinsArr)
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(backup.toString(2).toByteArray(Charsets.UTF_8))
+                } ?: error("No se pudo guardar el respaldo.")
+                "Respaldo guardado (${st.credentials.size} claves, ${st.bookmarks.size} marcadores)."
+            }.getOrElse { it.message ?: "Error guardando respaldo." }
+            _uiState.update { it.copy(statusMessage = msg) }
+        }
+    }
+
+    fun importFullBackupFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching {
+                val raw = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("No se pudo leer el respaldo.")
+                val obj = JSONObject(raw)
+                var cAdded = 0
+                obj.optJSONArray("credentials")?.let { arr ->
+                    val list = _uiState.value.credentials.toMutableList()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val s = o.optString("site")
+                        val u = o.optString("username")
+                        val p = o.optString("password")
+                        if (s.isNotBlank() && u.isNotBlank() && list.none { it.site.equals(s, true) && it.username.equals(u, true) }) {
+                            list.add(SavedCredential(o.optString("id", UUID.randomUUID().toString()), s, u, p, o.optString("note", "")))
+                            cAdded++
+                        }
+                    }
+                    saveCredentials(list)
+                    _uiState.update { it.copy(credentials = list) }
+                }
+                var bAdded = 0
+                obj.optJSONArray("bookmarks")?.let { arr ->
+                    val list = _uiState.value.bookmarks.toMutableList()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val u = o.optString("url")
+                        val t = o.optString("title", u)
+                        if (u.startsWith("http") && list.none { it.url.equals(u, true) }) {
+                            list.add(BookmarkItem(t, u))
+                            bAdded++
+                        }
+                    }
+                    saveBookmarks(list)
+                    _uiState.update { it.copy(bookmarks = list) }
+                }
+                "Respaldo restaurado ($cAdded claves y $bAdded marcadores nuevos)."
+            }.getOrElse { it.message ?: "El archivo no es un respaldo válido de Parrot." }
+            _uiState.update { it.copy(statusMessage = msg) }
         }
     }
 

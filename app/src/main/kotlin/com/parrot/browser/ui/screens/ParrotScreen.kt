@@ -186,7 +186,7 @@ fun ParrotBrowserScreen(
             .let { if (state.isInPipMode) it else it.statusBarsPadding().navigationBarsPadding() }
             .background(colors.bg)
     ) {
-        if (!state.isInPipMode) {
+        if (!state.isInPipMode && !state.isFullscreenMode) {
         // Chrome-style Top Toolbar (Home + Pill Omnibox + Tab Counter + 3-Dots Menu)
         val topBarBg = if (state.themeFrameColorHex != 0L) Color(state.themeFrameColorHex) else colors.surface
         Row(
@@ -1097,59 +1097,155 @@ fun ParrotBrowserScreen(
                 label = "headphonesFg"
             )
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 18.dp)
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Floating Exit Fullscreen Pill (when in mobile fullscreen mode)
+            if (state.isFullscreenMode && !state.isInPipMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 12.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xCC14171C))
+                        .clickable { viewModel.setFullscreenMode(false) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
-                    // Green floating download button removed — video downloads now live in the adaptive corner button on the video itself
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showMediaControls,
-                        enter = fadeIn(tween(220)) + scaleIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                        exit = fadeOut(tween(160)) + scaleOut(tween(160))
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                    // Small Mini-Window (PiP) button above Headphones
+                    Text("Salir pantalla completa", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Individually Draggable & Pinnable (long-press -> Fijar / Desfijar) Mini-Window (PiP) + Headphones
+            var pipOffX by remember { mutableFloatStateOf(0f) }
+            var pipOffY by remember { mutableFloatStateOf(-64f) }
+            var pipPinned by remember { mutableStateOf(false) }
+            var pipMenuOpen by remember { mutableStateOf(false) }
+
+            var hpOffX by remember { mutableFloatStateOf(0f) }
+            var hpOffY by remember { mutableFloatStateOf(0f) }
+            var hpPinned by remember { mutableStateOf(false) }
+            var hpMenuOpen by remember { mutableStateOf(false) }
+
+            if (showMediaControls) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 18.dp)
+                        .offset { androidx.compose.ui.unit.IntOffset(pipOffX.toInt(), pipOffY.toInt()) }
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.surface.copy(alpha = 0.94f))
-                            .clickable(onClick = onRequestPip),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.surface.copy(alpha = 0.95f))
+                            .pointerInput(pipPinned) {
+                                detectDragGestures { change, dragAmount ->
+                                    if (!pipPinned) {
+                                        change.consume()
+                                        pipOffX = (pipOffX + dragAmount.x).coerceIn(-800f, 12f)
+                                        pipOffY = (pipOffY + dragAmount.y).coerceIn(-1200f, 12f)
+                                    }
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = { onRequestPip() },
+                                    onLongPress = { pipMenuOpen = true }
+                                )
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = VectorIcons.PipWindow,
-                            contentDescription = null,
+                            contentDescription = "Mini Ventana",
                             tint = colors.textPrimary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
+                        )
+                        if (pipPinned) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF0284C7))
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = pipMenuOpen,
+                        onDismissRequest = { pipMenuOpen = false },
+                        containerColor = colors.surface,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (pipPinned) "Fijar ✓" else "Fijar", color = colors.textPrimary, fontSize = 13.sp) },
+                            onClick = { pipPinned = true; pipMenuOpen = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (!pipPinned) "Desfijar ✓" else "Desfijar", color = colors.textPrimary, fontSize = 13.sp) },
+                            onClick = { pipPinned = false; pipMenuOpen = false }
                         )
                     }
-                    // Headphones button for Background Audio Playback
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 18.dp)
+                        .offset { androidx.compose.ui.unit.IntOffset(hpOffX.toInt(), hpOffY.toInt()) }
+                ) {
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(headphonesBg)
-                            .clickable { viewModel.activateBackgroundAudioNow() },
+                            .pointerInput(hpPinned) {
+                                detectDragGestures { change, dragAmount ->
+                                    if (!hpPinned) {
+                                        change.consume()
+                                        hpOffX = (hpOffX + dragAmount.x).coerceIn(-800f, 12f)
+                                        hpOffY = (hpOffY + dragAmount.y).coerceIn(-1200f, 12f)
+                                    }
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = { viewModel.activateBackgroundAudioNow() },
+                                    onLongPress = { hpMenuOpen = true }
+                                )
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = VectorIcons.Headphones,
-                            contentDescription = null,
+                            contentDescription = "Audio en segundo plano",
                             tint = headphonesFg,
                             modifier = Modifier.size(22.dp)
                         )
+                        if (hpPinned) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF0284C7))
+                            )
+                        }
                     }
-                }
-                }
+                    DropdownMenu(
+                        expanded = hpMenuOpen,
+                        onDismissRequest = { hpMenuOpen = false },
+                        containerColor = colors.surface,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (hpPinned) "Fijar ✓" else "Fijar", color = colors.textPrimary, fontSize = 13.sp) },
+                            onClick = { hpPinned = true; hpMenuOpen = false }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (!hpPinned) "Desfijar ✓" else "Desfijar", color = colors.textPrimary, fontSize = 13.sp) },
+                            onClick = { hpPinned = false; hpMenuOpen = false }
+                        )
+                    }
                 }
             }
 
@@ -1875,6 +1971,7 @@ private fun ChromeOverflowMenu(
                     Triple(VectorIcons.PipWindow, "Mini") { onRequestPip() },
                     Triple(VectorIcons.SearchLens, "Buscar") { viewModel.toggleFindBar() },
                     Triple(VectorIcons.DesktopMonitor, "PC") { viewModel.toggleDesktopForActiveTab() },
+                    Triple(VectorIcons.PipWindow, "Completa") { viewModel.toggleFullscreenMode() },
                     Triple(VectorIcons.ShareIcon, "Compartir") { onSharePage() },
                     Triple(VectorIcons.SettingsSliders, "Ajustes") { viewModel.setOverlay(BrowserOverlay.SETTINGS) }
                 )
@@ -3852,172 +3949,296 @@ private fun PasswordsOverlay(
     var password by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var revealedIds by remember { mutableStateOf(setOf<String>()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedDomain by remember { mutableStateOf<String?>(null) }
+    var showAddForm by remember { mutableStateOf(false) }
+
+    val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importPasswordsFromCsvUri(uri)
+    }
+
+    fun normalizeDomain(raw: String): String {
+        var h = raw.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/").substringBefore(":")
+        h = h.replace(Regex("^(www\\.|m\\.|mobile\\.|accounts\\.|account\\.|login\\.|signin\\.|auth\\.|id\\.|mail\\.)"), "")
+        val parts = h.split('.').filter { it.isNotBlank() }
+        if (parts.size > 2) {
+            val last2 = parts.takeLast(2).joinToString(".")
+            val multiTld = setOf("co.uk", "com.mx", "com.ar", "com.co", "com.pe", "com.br", "com.es", "org.uk", "com.au")
+            return if (last2 in multiTld && parts.size >= 3) parts.takeLast(3).joinToString(".") else last2
+        }
+        return h.ifBlank { "otros" }
+    }
+
+    fun prettySite(dom: String): String {
+        val base = dom.substringBefore(".").ifBlank { dom }
+        return base.replaceFirstChar { it.uppercase() }
+    }
+
+    val grouped = remember(state.credentials) {
+        state.credentials.groupBy { normalizeDomain(it.site) }.toSortedMap()
+    }
+    LaunchedEffect(grouped.keys) {
+        if (grouped.isNotEmpty()) viewModel.ensureFaviconsForDomains(grouped.keys.toList())
+    }
+    val filteredDomains = remember(grouped, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) grouped.keys.toList()
+        else grouped.keys.filter { dom ->
+            dom.contains(q) || grouped[dom].orEmpty().any { c ->
+                c.site.lowercase().contains(q) || c.username.lowercase().contains(q) || c.note.lowercase().contains(q)
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.bg)) {
-        ChromeSubScreenHeader(title = "Gestor de contraseñas", onBack = onBack)
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Cuentas Conectadas",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                AccountRow(
-                    label = "Google (Sincronización / YouTube)",
-                    signedIn = state.accountStatus.googleSignedIn,
-                    onAction = { viewModel.navigateActiveTab("https://accounts.google.com") }
-                )
-                AccountRow(
-                    label = "Microsoft (Bing / Rewards)",
-                    signedIn = state.accountStatus.microsoftSignedIn,
-                    onAction = { viewModel.navigateActiveTab("https://rewards.bing.com") }
-                )
-            }
-        }
+        val curDom = selectedDomain
+        ChromeSubScreenHeader(
+            title = if (curDom != null) prettySite(curDom) else "Gestor de contraseñas",
+            onBack = { if (curDom != null) selectedDomain = null else onBack() }
+        )
 
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (curDom != null && grouped.containsKey(curDom)) {
+            val items = grouped[curDom].orEmpty()
+            val fav = state.homeFavicons[curDom]
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Guardar nueva contraseña",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                BorderlessInputField(value = site, onValueChange = { site = it }, placeholder = "Sitio web (ej. google.com)")
-                BorderlessInputField(value = username, onValueChange = { username = it }, placeholder = "Usuario o correo")
-                BorderlessInputField(value = password, onValueChange = { password = it }, placeholder = "Contraseña", isPassword = true)
-                BorderlessInputField(value = note, onValueChange = { note = it }, placeholder = "Nota (opcional)")
-                FlatButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    text = "Guardar credencial",
-                    icon = VectorIcons.LockShield,
-                    bg = colors.primarySoft,
-                    fg = colors.primary,
-                    onClick = {
-                        viewModel.addCredential(site, username, password, note)
-                        username = ""
-                        password = ""
-                        note = ""
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surface)
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surfaceMuted),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (fav != null) {
+                                Image(bitmap = fav, contentDescription = curDom, modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)))
+                            } else {
+                                Text(prettySite(curDom).take(1), color = colors.primary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(prettySite(curDom), color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("$curDom · ${items.size} ${if (items.size == 1) "cuenta" else "cuentas"}", color = colors.textSecondary, fontSize = 12.sp)
+                        }
                     }
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = "Bóveda de contraseñas (${state.credentials.size})",
-                color = colors.textPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        if (state.credentials.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surface)
-                        .padding(22.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No tienes contraseñas guardadas aún.",
-                        color = colors.textSecondary,
-                        fontSize = 13.sp
-                    )
+                }
+                items(items, key = { it.id }) { cred ->
+                    val revealed = revealedIds.contains(cred.id)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surface)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(cred.username, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(cred.site, color = colors.textSecondary, fontSize = 11.5.sp)
+                        Text(
+                            text = if (revealed) cred.password else "••••••••••••",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Autocompletar",
+                                icon = VectorIcons.CheckMark,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = { viewModel.autofillCredential(cred) }
+                            )
+                            FlatButton(
+                                text = if (revealed) "Ocultar" else "Ver",
+                                icon = VectorIcons.LockShield,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { revealedIds = if (revealed) revealedIds - cred.id else revealedIds + cred.id }
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Copiar usuario",
+                                icon = VectorIcons.UserAccount,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("username", cred.username))
+                                }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Copiar clave",
+                                icon = VectorIcons.LockShield,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("password", cred.password))
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.dangerSoft)
+                                    .clickable { viewModel.deleteCredential(cred.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(imageVector = VectorIcons.TrashBin, contentDescription = "Borrar", tint = colors.danger, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
             }
         } else {
-            items(state.credentials, key = { it.id }) { cred ->
-                val revealed = revealedIds.contains(cred.id)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surface)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(cred.site, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(cred.username, color = colors.textSecondary, fontSize = 12.sp)
-                    Text(
-                        text = if (revealed) cred.password else "••••••••••••",
-                        color = colors.textPrimary,
-                        fontSize = 12.sp
-                    )
-                    if (cred.note.isNotBlank()) {
-                        Text(cred.note, color = colors.textSecondary, fontSize = 11.sp)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surface)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BorderlessInputField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = "Buscar sitio o correo (${grouped.size} sitios · ${state.credentials.size} claves)"
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = "Importar CSV",
+                                icon = VectorIcons.DownloadArrow,
+                                bg = colors.primarySoft,
+                                fg = colors.primary,
+                                onClick = { csvPicker.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*")) }
+                            )
+                            FlatButton(
+                                modifier = Modifier.weight(1f),
+                                text = if (showAddForm) "Cerrar" else "+ Agregar",
+                                icon = VectorIcons.PlusIcon,
+                                bg = colors.surfaceMuted,
+                                fg = colors.textPrimary,
+                                onClick = { showAddForm = !showAddForm }
+                            )
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FlatButton(
-                            modifier = Modifier.weight(1f),
-                            text = "Autocompletar",
-                            icon = VectorIcons.CheckMark,
-                            bg = colors.primarySoft,
-                            fg = colors.primary,
-                            onClick = { viewModel.autofillCredential(cred) }
-                        )
-                        FlatButton(
-                            text = if (revealed) "Ocultar" else "Ver",
-                            icon = VectorIcons.LockShield,
-                            bg = colors.surfaceMuted,
-                            fg = colors.textPrimary,
-                            onClick = {
-                                revealedIds = if (revealed) revealedIds - cred.id else revealedIds + cred.id
-                            }
-                        )
-                        FlatButton(
-                            text = "Copiar",
-                            icon = VectorIcons.UserAccount,
-                            bg = colors.surfaceMuted,
-                            fg = colors.textPrimary,
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("password", cred.password))
-                            }
-                        )
+                }
+
+                if (showAddForm) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.surface)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Guardar nueva contraseña", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                            BorderlessInputField(value = site, onValueChange = { site = it }, placeholder = "Sitio web (ej. google.com)")
+                            BorderlessInputField(value = username, onValueChange = { username = it }, placeholder = "Usuario o correo")
+                            BorderlessInputField(value = password, onValueChange = { password = it }, placeholder = "Contraseña", isPassword = true)
+                            BorderlessInputField(value = note, onValueChange = { note = it }, placeholder = "Nota (opcional)")
+                            FlatButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                text = "Guardar credencial",
+                                icon = VectorIcons.LockShield,
+                                bg = colors.primary,
+                                fg = colors.onPrimary,
+                                onClick = {
+                                    viewModel.addCredential(site, username, password, note)
+                                    username = ""
+                                    password = ""
+                                    note = ""
+                                    showAddForm = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (filteredDomains.isEmpty()) {
+                    item {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.dangerSoft)
-                                .clickable { viewModel.deleteCredential(cred.id) },
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
+                                .padding(22.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = VectorIcons.TrashBin,
-                                contentDescription = null,
-                                tint = colors.danger,
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                text = if (state.credentials.isEmpty()) "Bóveda vacía. Importa tu CSV de Edge/Chrome/Firefox/Opera o agrega una cuenta." else "Sin resultados para tu búsqueda.",
+                                color = colors.textSecondary,
+                                fontSize = 13.sp
                             )
+                        }
+                    }
+                } else {
+                    items(filteredDomains, key = { it }) { dom ->
+                        val list = grouped[dom].orEmpty()
+                        val fav = state.homeFavicons[dom]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
+                                .clickable { selectedDomain = dom }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(colors.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (fav != null) {
+                                    Image(bitmap = fav, contentDescription = dom, modifier = Modifier.size(24.dp).clip(RoundedCornerShape(5.dp)))
+                                } else {
+                                    Text(prettySite(dom).take(1), color = colors.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(prettySite(dom), color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "$dom · ${list.size} ${if (list.size == 1) "cuenta" else "cuentas"}",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(imageVector = VectorIcons.ForwardArrow, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
         }
-    }
     }
 }
 
@@ -4702,6 +4923,80 @@ private fun SettingsOverlay(
                                     fg = colors.primary,
                                     onClick = { viewModel.setOverlay(BrowserOverlay.PASSWORDS) }
                                 )
+                            }
+                        }
+                        item {
+                            val csvImp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+                                if (u != null) viewModel.importPasswordsFromCsvUri(u)
+                            }
+                            val cookiesImp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+                                if (u != null) viewModel.importSessionCookiesFromUri(u)
+                            }
+                            val cookiesExp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+                                if (u != null) viewModel.exportSessionCookiesToUri(u)
+                            }
+                            val backupExp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+                                if (u != null) viewModel.exportFullBackupToUri(u)
+                            }
+                            val backupImp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+                                if (u != null) viewModel.importFullBackupFromUri(u)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.surface)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Importar y exportar datos", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Compatible con Parrot Desktop, Chrome, Edge, Firefox, Opera y Opera GX.",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Importar contraseñas (.csv)",
+                                    icon = VectorIcons.LockShield,
+                                    bg = colors.primarySoft,
+                                    fg = colors.primary,
+                                    onClick = { csvImp.launch(arrayOf("text/*", "text/csv", "*/*")) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Importar cookies / sesión (.json / .txt)",
+                                    icon = VectorIcons.DownloadArrow,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { cookiesImp.launch(arrayOf("application/json", "text/*", "*/*")) }
+                                )
+                                FlatButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    text = "Exportar sesión y cookies (.json)",
+                                    icon = VectorIcons.ShareIcon,
+                                    bg = colors.surfaceMuted,
+                                    fg = colors.textPrimary,
+                                    onClick = { cookiesExp.launch("Parrot-Session-Cookies.json") }
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Exportar respaldo",
+                                        icon = VectorIcons.BookmarkStar,
+                                        bg = colors.surfaceMuted,
+                                        fg = colors.textPrimary,
+                                        onClick = { backupExp.launch("Parrot-Android-Backup.json") }
+                                    )
+                                    FlatButton(
+                                        modifier = Modifier.weight(1f),
+                                        text = "Restaurar",
+                                        icon = VectorIcons.ReloadIcon,
+                                        bg = colors.surfaceMuted,
+                                        fg = colors.textPrimary,
+                                        onClick = { backupImp.launch(arrayOf("application/json", "*/*")) }
+                                    )
+                                }
                             }
                         }
                         item {
