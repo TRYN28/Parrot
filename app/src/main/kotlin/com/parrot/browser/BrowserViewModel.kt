@@ -174,6 +174,8 @@ data class BrowserUiState(
     val sariWorkStartedMs: Long = 0L,
     val sariPersona: String = "femenina",
     val sariCallActive: Boolean = false,
+    val sariCallMinimized: Boolean = false,
+    val sariStudyMode: Boolean = false,
     val sariCallSubtitle: String = "Escuchándote... habla con naturalidad",
     val sariMicActive: Boolean = false,
     val sariSpeaking: Boolean = false,
@@ -4152,6 +4154,38 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // ==================== SARI AI ====================
+    fun openSariTab() {
+        setOverlay(BrowserOverlay.NONE)
+        val existing = _uiState.value.tabs.firstOrNull { it.url == "parrot://sari" }
+        if (existing != null) {
+            selectTab(existing.id)
+        } else {
+            val id = "tab-${System.currentTimeMillis()}"
+            val newT = BrowserTab(id = id, title = "Sari AI", url = "parrot://sari")
+            _uiState.update { st ->
+                st.copy(tabs = st.tabs + newT, activeTabId = id)
+            }
+        }
+    }
+
+    fun setSariCallMinimized(minimized: Boolean) {
+        _uiState.update { it.copy(sariCallMinimized = minimized) }
+    }
+
+    fun toggleSariStudyMode() {
+        val next = !_uiState.value.sariStudyMode
+        _uiState.update { it.copy(sariStudyMode = next) }
+        if (next && _uiState.value.sariCallActive) {
+            val greet = "¡Perfecto, activamos el Modo Estudio! Puedes minimizar la llamada un momentito para mandarme tu documento o enlace en el chat, o dime qué tema vamos a repasar hoy y vamos paso a paso sin estrés."
+            _uiState.update { it.copy(sariCallSubtitle = greet) }
+            speakSariText(greet) {
+                if (_uiState.value.sariCallActive) {
+                    startSariVoiceListening(autoSend = true)
+                }
+            }
+        }
+    }
+
     private fun loadSariThreads(): List<SariChatThread> {
         val raw = prefs.getString("sari_threads_v1", null) ?: return emptyList()
         return runCatching {
@@ -4347,6 +4381,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val historySnapshot = snap.sariMessages
         val persona = snap.sariPersona
         val voiceMode = autoSpeakOnFinish || snap.sariCallActive
+        val studyMode = snap.sariStudyMode
         val camDataUrl = snap.sariCameraDataUrl
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -4360,6 +4395,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 pageUrl = activeTab.url,
                 includePageContext = includePageContext,
                 voiceMode = voiceMode,
+                studyMode = studyMode,
                 cameraImageDataUrl = camDataUrl,
                 onProgress = { label, steps, eta ->
                     _uiState.update { st ->
@@ -4560,14 +4596,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             stopSariSpeech()
             stopSariVoiceListening()
         }
+        val study = _uiState.value.sariStudyMode
+        val greet = if (study) {
+            "¡Hola! Soy Sari en Modo Estudio. Minimiza la llamada si quieres mandarme tu documento en el chat, o dime qué tema vamos a repasar hoy."
+        } else {
+            "¡Hola! Soy Sari, qué gusto escucharte. Dime, ¿en qué te ayudo hoy?"
+        }
         _uiState.update {
             it.copy(
                 sariCallActive = active,
-                sariCallSubtitle = if (active) "¡Hola! Soy Sari, te escucho..." else "Escuchándote... habla con naturalidad"
+                sariCallMinimized = false,
+                sariCallSubtitle = if (active) greet else "Escuchándote... habla con naturalidad"
             )
         }
         if (active) {
-            speakSariText("¡Hola! Soy Sari, qué gusto escucharte. Dime, ¿en qué te ayudo hoy?") {
+            speakSariText(greet) {
                 if (_uiState.value.sariCallActive) {
                     startSariVoiceListening(autoSend = true)
                 }

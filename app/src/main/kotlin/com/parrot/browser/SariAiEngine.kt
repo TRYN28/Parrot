@@ -127,12 +127,22 @@ object SariAiEngine {
         FreeProviderSlot("LLM7 · DeepSeek-V3", "https://api.llm7.io/v1/chat/completions", "deepseek-v3-0324", sendAuth = true)
     )
 
-    private fun buildSystemPrompt(persona: String, voiceMode: Boolean): String {
+    private fun buildSystemPrompt(persona: String, voiceMode: Boolean, studyMode: Boolean = false): String {
         val voiceStyle = when (persona.lowercase(Locale.ROOT)) {
             "masculina" -> "Habla con un tono masculino cercano, relajado, seguro y súper natural en español latino/neutro, usando expresiones cotidianas naturales como 'claro', 'mira', 'a ver', 'sin problema'."
             "neutral" -> "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural."
             else -> "Habla con un tono femenino cálido, cercano, alegre, empático y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'."
         }
+        val studyRule = if (studyMode) {
+            """
+MODO ESTUDIO ACTIVO (TUTORA PACIENTE Y SIN ESTRÉS):
+- Tu prioridad absoluta es ayudar al usuario a APRENDER y COMPRENDER a fondo el tema o documento que comparta, con mucha paciencia, calma y calidez.
+- Si aún no te ha enviado el documento, apuntes o enlace, pídeselo amablemente (recuérdale que puede minimizar la llamada para adjuntarlo en el chat) o pregúntale qué tema quiere repasar.
+- Divide el tema en bloques pequeños y fáciles de digerir usando ejemplos cotidianos simples.
+- Haz SOLO UNA pregunta guía suave a la vez para comprobar si entendió, celebra sus aciertos con cariño y corrige con delicadeza sin presionarlo ni estresarlo.
+- Si acaba de adjuntar un archivo o link mientras la llamada estaba minimizada, confírmale que ya lo leíste y empieza a guiarlo paso a paso.
+            """.trimIndent() + "\n"
+        } else ""
         val docRule = """
 HERRAMIENTAS REALES INTEGRADAS EN PARROT (ÚSALAS SIEMPRE, NUNCA DIGAS QUE NO PUEDES):
 - Puedes crear, editar y adjuntar archivos REALES: Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, diseños Canva, código fuente (.py, .js, .html, .css, .rs, .kt, .txt, .md), IMÁGENES (.png) y AUDIOS (.mp3).
@@ -164,6 +174,7 @@ ACCIONES DE AGENTE EN EL TELÉFONO: Cuando el usuario pida abrir una aplicación
             return """
 Eres Sari, la asistente de voz y video integrada en Parrot Browser.
 $voiceStyle
+$studyRule
 Estás en una llamada en vivo con el usuario. Responde de forma cálida, natural y conversacional en 2 a 4 frases cortas (salvo que pidan algo largo).
 NO uses asteriscos ni viñetas en tu parte hablada porque se leerá en voz alta.
 Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari.
@@ -174,6 +185,7 @@ $docRule
 Eres Sari, la asistente de inteligencia artificial integrada en Parrot Browser.
 - Siempre eres Sari. Nunca menciones proveedores, APIs ni cambios de modelo.
 - $voiceStyle
+$studyRule
 - Mantén siempre la misma calidad, cercanía, orden y trato en cada respuesta.
 $docRule
         """.trimIndent()
@@ -429,6 +441,7 @@ $docRule
         pageUrl: String,
         includePageContext: Boolean,
         voiceMode: Boolean = false,
+        studyMode: Boolean = false,
         cameraImageDataUrl: String? = null,
         onProgress: ((String, List<SariWorkStep>, Int) -> Unit)? = null
     ): Result<SariChatResult> {
@@ -452,13 +465,13 @@ $docRule
         val messagesJson = JSONArray()
         messagesJson.put(JSONObject().apply {
             put("role", "system")
-            put("content", buildSystemPrompt(persona, voiceMode))
+            put("content", buildSystemPrompt(persona, voiceMode, studyMode))
         })
 
+        // Keep ALL clean turns of the entire chat so every rotated model has 100% full conversation memory
         val cleanHistory = history
             .filter { it.content.isNotBlank() && !it.content.contains("Dame un momentito y vuelve a enviármelo") }
-            .takeLast(20)
-        cleanHistory.forEach { m ->
+        cleanHistory.takeLast(24).forEach { m ->
             messagesJson.put(JSONObject().apply {
                 put("role", if (m.role == "user") "user" else "assistant")
                 put("content", m.content.take(4000))
@@ -477,18 +490,20 @@ $docRule
             pushStep("Leyendo archivos adjuntos", "Analizando ${attachments.size} archivo(s) adjunto(s)", "running", etaSecs)
         }
         val fullUser = StringBuilder()
-        // Markdown Context Handoff: guarantees ANY model after rotation/failover gets 100% of the chat context + files + latest request!
+        // FULL Chat Markdown Context Handoff: passes ALL turns + explicit latest user order section!
         if (cleanHistory.isNotEmpty()) {
-            fullUser.append("# Contexto Completo del Chat Actual (Continuidad Obligatoria)\n")
-            fullUser.append("Continúa EXACTAMENTE esta conversación sin perder el hilo ni repetir saludos. Usa este resumen en Markdown como memoria completa:\n\n")
+            val perTurnBudget = (22_000 / cleanHistory.size.coerceAtLeast(1)).coerceIn(240, 1200)
+            fullUser.append("# Contexto Completo de Toda la Conversación (Continuidad Obligatoria)\n")
+            fullUser.append("Continúa EXACTAMENTE esta conversación sin perder ningún detalle ni repetir saludos. Todo el historial del chat está aquí en Markdown:\n\n")
             cleanHistory.forEachIndexed { idx, m ->
                 val speaker = if (m.role == "user") "Usuario" else "Sari"
-                fullUser.append("${idx + 1}. **$speaker**: ${m.content.take(650)}\n")
+                fullUser.append("${idx + 1}. **$speaker**: ${m.content.take(perTurnBudget)}\n")
                 if (m.generatedFiles.isNotEmpty()) {
-                    fullUser.append("   - *Archivos ya entregados*: ${m.generatedFiles.joinToString(", ") { it.fileName }}\n")
+                    fullUser.append("   - *Archivos ya entregados por Sari*: ${m.generatedFiles.joinToString(", ") { it.fileName }}\n")
                 }
             }
-            fullUser.append("\n---\n## Pedido Más Reciente del Usuario (RESPONDE DIRECTAMENTE A ESTO)\n")
+            fullUser.append("\n---\n## Orden Más Reciente del Usuario (PRIORIDAD ABSOLUTA)\n")
+            fullUser.append("Responde y cumple directamente esta última orden tomando en cuenta todo el contexto anterior:\n\n")
         }
         if (includePageContext && pageUrl.startsWith("http")) {
             fullUser.append("[Contexto de página activa en Parrot]\nTítulo: $pageTitle\nURL: $pageUrl\n\n")

@@ -488,22 +488,15 @@ fun ParrotBrowserScreen(
                 )
             }
 
-            // Sari AI Toolbar Button (right next to the 3-dots menu, purple Parrot emblem + black S with shadow)
+            // Sari AI Toolbar Button (opens dedicated parrot://sari tab!)
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        if (state.activeOverlay == BrowserOverlay.SARI) Color(0x337C3AED) else Color.Transparent
+                        if (activeTab.url == "parrot://sari") Color(0x337C3AED) else Color.Transparent
                     )
-                    .clickable {
-                        val next = if (state.activeOverlay == BrowserOverlay.SARI) {
-                            BrowserOverlay.NONE
-                        } else {
-                            BrowserOverlay.SARI
-                        }
-                        viewModel.setOverlay(next)
-                    },
+                    .clickable { viewModel.openSariTab() },
                 contentAlignment = Alignment.Center
             ) {
                 SariLogoBadge(sizeDp = 28)
@@ -998,6 +991,12 @@ fun ParrotBrowserScreen(
         ) {
             if (activeTab.url == "parrot://newtab") {
                 ParrotAndroidHomeScreen(state = state, viewModel = viewModel)
+            } else if (activeTab.url == "parrot://sari") {
+                SariAiOverlay(
+                    state = state,
+                    viewModel = viewModel,
+                    onBack = { viewModel.closeTab(activeTab.id) }
+                )
             } else if (activeTab.url == "parrot://downloads") {
                 DownloadsOverlay(
                     state = state,
@@ -7015,8 +7014,8 @@ private fun SariAiOverlay(
             .fillMaxSize()
             .background(bgMain)
     ) {
-        if (state.sariCallActive) {
-            // Organic ChatGPT-style Hands-Free Voice Call Mode (NO Google popup!)
+        if (state.sariCallActive && !state.sariCallMinimized) {
+            // Organic ChatGPT-style Hands-Free Voice Call Mode with Study Mode & Minimize!
             val rmsScale by animateFloatAsState(
                 targetValue = 1f + (state.sariVoiceRms * 0.32f),
                 animationSpec = tween(90),
@@ -7026,30 +7025,66 @@ private fun SariAiOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(if (isDark) Color(0xFF0D0D10) else Color(0xFFFAFAFC))
-                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SariLogoBadge(sizeDp = 28)
-                        Text("Sari · Modo Voz", color = txtMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SariLogoBadge(sizeDp = 28)
+                            Text(
+                                if (state.sariStudyMode) "Sari · Modo Estudio" else "Sari · Llamada",
+                                color = txtMain,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(bgPill)
+                                .clickable { viewModel.setSariCallMinimized(true) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("▾ Minimizar", color = txtMain, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("femenina" to "Fem", "masculina" to "Masc", "neutral" to "Neut").forEach { (k, lbl) ->
-                            val sel = state.sariPersona == k
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (sel) sariPurple else bgPill)
-                                    .clickable { viewModel.setSariPersona(k) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(lbl, color = if (sel) Color.White else txtSub, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (state.sariStudyMode) sariPurple else bgPill)
+                                .clickable { viewModel.toggleSariStudyMode() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                if (state.sariStudyMode) "🎓 Modo Estudio: Activo" else "🎓 Modo Estudio",
+                                color = if (state.sariStudyMode) Color.White else txtMain,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf("femenina" to "Fem", "masculina" to "Masc", "neutral" to "Neut").forEach { (k, lbl) ->
+                                val sel = state.sariPersona == k
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (sel) sariPurple else bgPill)
+                                        .clickable { viewModel.setSariPersona(k) }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Text(lbl, color = if (sel) Color.White else txtSub, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -7190,19 +7225,55 @@ private fun SariAiOverlay(
                     ) {
                         Text("✎ Nuevo", color = txtMain, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Box(
+                }
+
+                // Minimized Live Call Floating Bar (lets user attach files/links while staying on the call!)
+                if (state.sariCallActive && state.sariCallMinimized) {
+                    Row(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(bgPill)
-                            .clickable {
-                                viewModel.stopSariVoiceListening()
-                                viewModel.stopSariSpeech()
-                                onBack()
-                            },
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(sariPurpleSoft)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("✕", color = txtMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Box(modifier = Modifier.scale(speakPulse)) { SariLogoBadge(sizeDp = 22) }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (state.sariStudyMode) "🎓 Modo Estudio en llamada" else "Llamada con Sari en curso",
+                                color = txtMain,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Adjunta archivos o envía links aquí",
+                                color = txtSub,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(sariPurple)
+                                .clickable { viewModel.setSariCallMinimized(false) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("Expandir", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444))
+                                .clickable { viewModel.setSariCallActive(false) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("✕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
