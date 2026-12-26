@@ -8,8 +8,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import java.io.File
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -67,6 +69,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -185,6 +194,26 @@ fun ParrotBrowserScreen(
             addressValue = addressValue.copy(
                 selection = TextRange(0, addressValue.text.length)
             )
+        }
+    }
+
+    // Native Android Back button / gesture: step back cleanly instead of closing the app!
+    val canHandleBack = state.sariCallActive ||
+        state.activeOverlay != BrowserOverlay.NONE ||
+        state.readerArticle != null ||
+        state.findBarVisible ||
+        state.activePopupExt != null ||
+        activeTab.canGoBack ||
+        state.tabs.size > 1
+    BackHandler(enabled = canHandleBack) {
+        when {
+            state.sariCallActive -> viewModel.setSariCallActive(false)
+            state.activeOverlay != BrowserOverlay.NONE -> viewModel.setOverlay(BrowserOverlay.NONE)
+            state.readerArticle != null -> viewModel.closeReaderMode()
+            state.findBarVisible -> viewModel.toggleFindBar()
+            state.activePopupExt != null -> viewModel.closeExtensionPopup()
+            activeTab.canGoBack -> viewModel.goBack()
+            state.tabs.size > 1 -> viewModel.closeTab(activeTab.id)
         }
     }
 
@@ -6899,14 +6928,22 @@ private fun SariAiOverlay(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val colors = LocalParrotColors.current
     val isDark = state.isDarkTheme
-    val bgMain = if (isDark) Color(0xFF212121) else Color(0xFFFFFFFF)
-    val bgSide = if (isDark) Color(0xFF171717) else Color(0xFFF9F9F9)
-    val bgPill = if (isDark) Color(0xFF2F2F2F) else Color(0xFFF4F4F4)
-    val txtMain = if (isDark) Color(0xFFECECEC) else Color(0xFF0D0D0D)
-    val txtSub = if (isDark) Color(0xFF9B9B9B) else Color(0xFF6B7280)
+    val bgMain = if (state.themeFrameColorHex != 0L && !isDark) Color(state.themeFrameColorHex) else if (isDark) Color(0xFF212121) else colors.bg
+    val bgSide = if (isDark) Color(0xFF171717) else colors.surface
+    val bgPill = if (isDark) Color(0xFF2F2F2F) else colors.surfaceMuted
+    val txtMain = if (isDark) Color(0xFFECECEC) else colors.textPrimary
+    val txtSub = if (isDark) Color(0xFF9B9B9B) else colors.textSecondary
     val sariPurple = Color(0xFF7C3AED)
     val sariPurpleSoft = Color(0x2E7C3AED)
+
+    val speakPulse by rememberInfiniteTransition(label = "sariSpeakAnim").animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(720), RepeatMode.Reverse),
+        label = "sariSpeakScale"
+    )
 
     var inputText by remember { mutableStateOf("") }
     var includePage by remember { mutableStateOf(false) }
@@ -7114,8 +7151,12 @@ private fun SariAiOverlay(
                 }
             }
         } else {
-            // Main ChatGPT-style Column
-            Column(modifier = Modifier.fillMaxSize()) {
+            // Main ChatGPT-style Column with smooth keyboard Motion animation
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 360f))
+            ) {
                 // Top Bar (Hamburger History + Sari Title + New Chat + Close)
                 Row(
                     modifier = Modifier
@@ -7216,7 +7257,11 @@ private fun SariAiOverlay(
                         items(state.sariMessages) { msg ->
                             val isUser = msg.role == "user"
                             if (isUser) {
-                                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
                                     Column(
                                         modifier = Modifier
                                             .widthIn(max = 295.dp)
@@ -7228,8 +7273,21 @@ private fun SariAiOverlay(
                                         if (msg.attachmentsCount > 0) {
                                             Text("📎 ${msg.attachmentsCount} archivo(s) adjunto(s)", color = Color(0xFFC084FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
-                                        Text(msg.content, color = txtMain, fontSize = 14.sp)
+                                        SelectionContainer {
+                                            Text(msg.content, color = txtMain, fontSize = 14.sp)
+                                        }
                                     }
+                                    Text(
+                                        "Copiar",
+                                        color = txtSub,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .clickable {
+                                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cb?.setPrimaryClip(ClipData.newPlainText("Usuario", msg.content))
+                                            }
+                                    )
                                 }
                             } else {
                                 Row(
@@ -7237,9 +7295,18 @@ private fun SariAiOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    SariLogoBadge(sizeDp = 26)
+                                    Box(modifier = Modifier.scale(if (state.sariSpeaking) speakPulse else 1f)) {
+                                        SariLogoBadge(sizeDp = 26)
+                                    }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(msg.content, color = txtMain, fontSize = 14.sp, lineHeight = 21.sp)
+                                        SelectionContainer {
+                                            Text(
+                                                text = parseSariMarkdown(msg.content, sariPurple),
+                                                color = txtMain,
+                                                fontSize = 14.sp,
+                                                lineHeight = 21.sp
+                                            )
+                                        }
                                         msg.generatedFiles.forEach { file: SariGeneratedFile ->
                                             Row(
                                                 modifier = Modifier
@@ -7298,7 +7365,7 @@ private fun SariAiOverlay(
                         if (state.sariLoading) {
                             item {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    SariLogoBadge(sizeDp = 24)
+                                    Box(modifier = Modifier.scale(speakPulse)) { SariLogoBadge(sizeDp = 24) }
                                     Text("Sari está pensando...", color = txtSub, fontSize = 13.sp)
                                 }
                             }
@@ -7327,6 +7394,42 @@ private fun SariAiOverlay(
                                 Text("📎 ${att.name}", color = txtMain, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
                                 Text("✕", color = txtSub, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { viewModel.removeSariAttachment(idx) })
                             }
+                        }
+                    }
+                }
+
+                // Smart Clipboard Paste suggestion chip (text, image, or document URI!)
+                val clipMgr = remember(context) { context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager }
+                val primaryClip = if (inputText.isEmpty()) runCatching { clipMgr?.primaryClip }.getOrNull() else null
+                val clipItem = if (primaryClip != null && primaryClip.itemCount > 0) primaryClip.getItemAt(0) else null
+                val clipUri = clipItem?.uri
+                val clipTxt = clipItem?.text?.toString()?.trim()
+                if (clipUri != null || !clipTxt.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(sariPurpleSoft)
+                                .clickable {
+                                    if (clipUri != null) {
+                                        viewModel.addSariAttachments(listOf(clipUri))
+                                    } else if (!clipTxt.isNullOrBlank()) {
+                                        inputText = clipTxt
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (clipUri != null) "Pegar imagen o archivo copiado" else "Pegar: ${clipTxt!!.take(28)}${if (clipTxt.length > 28) "…" else ""}",
+                                color = Color(0xFFC084FC),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -7661,5 +7764,62 @@ private fun SariCameraIcon(tint: Color) {
             style = Stroke(width = sw)
         )
         drawCircle(tint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.54f), style = Stroke(width = sw))
+    }
+}
+
+private fun parseSariMarkdown(raw: String, accent: Color): AnnotatedString {
+    return buildAnnotatedString {
+        val lines = raw.split("\n")
+        lines.forEachIndexed { lineIdx, origLine ->
+            val trimmed = origLine.trimStart()
+            val (content, isHeading) = when {
+                trimmed.startsWith("### ") -> trimmed.removePrefix("### ") to true
+                trimmed.startsWith("## ") -> trimmed.removePrefix("## ") to true
+                trimmed.startsWith("# ") -> trimmed.removePrefix("# ") to true
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> ("• " + trimmed.drop(2)) to false
+                else -> origLine to false
+            }
+            if (isHeading) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 15.5.sp)) {
+                    appendInlineMarkdown(content, accent)
+                }
+            } else {
+                appendInlineMarkdown(content, accent)
+            }
+            if (lineIdx < lines.lastIndex) append("\n")
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.appendInlineMarkdown(text: String, accent: Color) {
+    val tokenRx = Regex("(`[^`]+`|\\*\\*[^*]+\\*\\*|\\*[^*\\n]+\\*)")
+    var cursor = 0
+    for (m in tokenRx.findAll(text)) {
+        if (m.range.first > cursor) {
+            append(text.substring(cursor, m.range.first))
+        }
+        val tok = m.value
+        when {
+            tok.startsWith("`") && tok.endsWith("`") -> {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = accent, fontWeight = FontWeight.Medium)) {
+                    append(tok.drop(1).dropLast(1))
+                }
+            }
+            tok.startsWith("**") && tok.endsWith("**") -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                    append(tok.drop(2).dropLast(2))
+                }
+            }
+            tok.startsWith("*") && tok.endsWith("*") -> {
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                    append(tok.drop(1).dropLast(1))
+                }
+            }
+            else -> append(tok)
+        }
+        cursor = m.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
     }
 }

@@ -173,6 +173,7 @@ data class BrowserUiState(
     val sariCallActive: Boolean = false,
     val sariCallSubtitle: String = "Escuchándote... habla con naturalidad",
     val sariMicActive: Boolean = false,
+    val sariSpeaking: Boolean = false,
     val sariVoiceRms: Float = 0f,
     val sariPartialTranscript: String = "",
     val sariCameraPreview: ImageBitmap? = null,
@@ -4196,10 +4197,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         prefs.edit().putString("sari_threads_v1", arr.toString()).apply()
     }
 
+    private fun sariShortTitle(raw: String): String {
+        val clean = raw.replace(Regex("https?://\\S+"), "").replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim()
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }.take(5).joinToString(" ")
+        return when {
+            words.isBlank() -> "Nuevo chat"
+            words.length > 26 -> words.take(26) + "…"
+            else -> words
+        }
+    }
+
     private fun persistCurrentSariThread(msgs: List<SariChatMessage>) {
         if (msgs.isEmpty()) return
         val curId = _uiState.value.sariActiveThreadId.ifBlank { "sari_${System.currentTimeMillis()}" }
-        val title = msgs.firstOrNull { it.role == "user" }?.content?.take(38)?.ifBlank { "Conversación con Sari" } ?: "Conversación con Sari"
+        val title = msgs.firstOrNull { it.role == "user" }?.content?.let { sariShortTitle(it) } ?: "Nuevo chat"
         val updated = SariChatThread(curId, title, System.currentTimeMillis(), msgs)
         val newList = listOf(updated) + _uiState.value.sariThreads.filterNot { it.id == curId }
         saveSariThreads(newList)
@@ -4345,7 +4356,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 voiceMode = voiceMode,
                 cameraImageDataUrl = camDataUrl
             )
-            result.onSuccess { (reply, files) ->
+            result.onSuccess { chatRes ->
+                val reply = chatRes.text
+                val files = chatRes.generatedFiles
                 val assistantMsg = SariChatMessage(
                     role = "assistant",
                     content = reply,
@@ -4361,6 +4374,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 persistCurrentSariThread(updatedMsgs)
+                chatRes.actions.forEach { act -> executeSariAndroidAction(act) }
                 if (voiceMode) {
                     speakSariText(reply) {
                         // Continuous hands-free loop: automatically resume listening once Sari finishes speaking!
@@ -4541,9 +4555,89 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun executeSariAndroidAction(act: SariAction) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            if (act.delayMinutes > 0L) {
+                _uiState.update { it.copy(statusMessage = "Sari programó tu acción en ${act.delayMinutes} min") }
+                delay(act.delayMinutes.coerceAtMost(1440L) * 60_000L)
+            }
+            mainHandler.post {
+                val appLow = act.app.lowercase(Locale.ROOT)
+                when (act.action.lowercase(Locale.ROOT)) {
+                    "open_url" -> {
+                        if (act.url.startsWith("http")) {
+                            setOverlay(BrowserOverlay.NONE)
+                            newTab(act.url)
+                        }
+                    }
+                    "send_message", "schedule_message" -> {
+                        val enc = URLEncoder.encode(act.message, "UTF-8")
+                        val digits = act.target.filter { it.isDigit() }
+                        val intent = when {
+                            appLow.contains("whatsapp") -> {
+                                val u = if (digits.isNotBlank()) "https://wa.me/$digits?text=$enc" else "https://api.whatsapp.com/send?text=$enc"
+                                Intent(Intent.ACTION_VIEW, Uri.parse(u))
+                            }
+                            appLow.contains("telegram") -> Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/share/url?url=&text=$enc"))
+                            appLow.contains("sms") || appLow.contains("mensaj") -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$digits")).apply {
+                                putExtra("sms_body", act.message)
+                            }
+                            else -> {
+                                val pkg = findInstalledPackageByName(app, appLow)
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, act.message)
+                                    if (pkg != null) setPackage(pkg)
+                                }
+                            }
+                        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { app.startActivity(intent) }
+                    }
+                    "open_app" -> {
+                        val pkg = findInstalledPackageByName(app, appLow)
+                        if (pkg != null) {
+                            val launch = app.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (launch != null) runCatching { app.startActivity(launch) }
+                        } else if (act.url.startsWith("http")) {
+                            setOverlay(BrowserOverlay.NONE)
+                            newTab(act.url)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun findInstalledPackageByName(app: Application, query: String): String? {
+        val known = mapOf(
+            "whatsapp" to "com.whatsapp",
+            "telegram" to "org.telegram.messenger",
+            "instagram" to "com.instagram.android",
+            "facebook" to "com.facebook.katana",
+            "messenger" to "com.facebook.orca",
+            "youtube" to "com.google.android.youtube",
+            "tiktok" to "com.zhiliaoapp.musically",
+            "spotify" to "com.spotify.music",
+            "ajustes" to "com.android.settings",
+            "configuración" to "com.android.settings"
+        )
+        known.entries.firstOrNull { query.contains(it.key) }?.let { (_, pkg) ->
+            if (app.packageManager.getLaunchIntentForPackage(pkg) != null) return pkg
+        }
+        return runCatching {
+            val pm = app.packageManager
+            pm.getInstalledApplications(PackageManager.GET_META_DATA).firstOrNull { info ->
+                val label = pm.getApplicationLabel(info).toString().lowercase(Locale.ROOT)
+                label.contains(query) || info.packageName.lowercase(Locale.ROOT).contains(query)
+            }?.packageName
+        }.getOrNull()
+    }
+
     fun stopSariSpeech() {
         runCatching { sariMediaPlayer?.stop(); sariMediaPlayer?.release(); sariMediaPlayer = null }
         runCatching { tts?.stop() }
+        _uiState.update { it.copy(sariSpeaking = false) }
     }
 
     fun speakSariText(text: String, onDone: (() -> Unit)? = null) {
@@ -4578,15 +4672,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             setOnCompletionListener { player ->
                                 runCatching { player.release() }
                                 if (sariMediaPlayer == player) sariMediaPlayer = null
+                                _uiState.update { it.copy(sariSpeaking = false) }
                                 onDone?.invoke()
                             }
                             setOnErrorListener { player, _, _ ->
                                 runCatching { player.release() }
                                 if (sariMediaPlayer == player) sariMediaPlayer = null
+                                _uiState.update { it.copy(sariSpeaking = false) }
                                 speakSariSystemFallback(clean, persona, onDone)
                                 true
                             }
                             prepare()
+                            _uiState.update { it.copy(sariSpeaking = true) }
                             start()
                         }
                         sariMediaPlayer = mp
@@ -4625,10 +4722,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 engine.setPitch(when (persona) { "masculina" -> 0.92f; "neutral" -> 1.0f; else -> 1.03f })
                 engine.setSpeechRate(1.02f)
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) { onDone?.invoke() }
+                    override fun onStart(utteranceId: String?) { _uiState.update { it.copy(sariSpeaking = true) } }
+                    override fun onDone(utteranceId: String?) { _uiState.update { it.copy(sariSpeaking = false) }; onDone?.invoke() }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { onDone?.invoke() }
+                    override fun onError(utteranceId: String?) { _uiState.update { it.copy(sariSpeaking = false) }; onDone?.invoke() }
                 })
                 engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "sari_${System.currentTimeMillis()}")
             }

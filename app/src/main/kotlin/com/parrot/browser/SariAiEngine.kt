@@ -49,6 +49,21 @@ data class SariChatMessage(
     val attachmentsCount: Int = 0
 )
 
+data class SariAction(
+    val action: String, // "open_app" | "send_message" | "schedule_message" | "open_url"
+    val app: String = "",
+    val target: String = "",
+    val message: String = "",
+    val delayMinutes: Long = 0L,
+    val url: String = ""
+)
+
+data class SariChatResult(
+    val text: String,
+    val generatedFiles: List<SariGeneratedFile> = emptyList(),
+    val actions: List<SariAction> = emptyList()
+)
+
 data class SariChatThread(
     val id: String,
     val title: String,
@@ -129,6 +144,10 @@ HERRAMIENTAS REALES INTEGRADAS EN PARROT (ÚSALAS SIEMPRE, NUNCA DIGAS QUE NO PU
 }
 ```
 NUNCA digas 'como modelo de lenguaje no puedo crear documentos/imágenes/código'. Siempre entrega el resultado real.
+ACCIONES DE AGENTE EN EL TELÉFONO: Cuando el usuario pida abrir una aplicación instalada (WhatsApp, Telegram, Instagram, Facebook, Messenger, YouTube, TikTok, Spotify, Cámara, Reloj, Ajustes, etc.), enviar o programar un mensaje, o abrir un sitio web, incluye al final un bloque EXACTO así:
+```sari-action
+{"action":"open_app"|"send_message"|"schedule_message"|"open_url","app":"whatsapp","target":"nombre o numero","message":"texto del mensaje","delay_minutes":0,"url":"https://..."}
+```
         """.trimIndent()
         if (voiceMode) {
             return """
@@ -400,7 +419,7 @@ $docRule
         includePageContext: Boolean,
         voiceMode: Boolean = false,
         cameraImageDataUrl: String? = null
-    ): Result<Pair<String, List<SariGeneratedFile>>> {
+    ): Result<SariChatResult> {
         val messagesJson = JSONArray()
         messagesJson.put(JSONObject().apply {
             put("role", "system")
@@ -478,10 +497,33 @@ $docRule
             rawReply = callFreeCascade(messagesJson)
         }
         val finalRaw = rawReply
-            ?: return Result.failure(Exception("Sari está ocupada en este instante. Intenta de nuevo en unos segundos."))
+            ?: return Result.failure(Exception("Dame un momentito y vuelve a enviármelo para darte una respuesta completa."))
 
-        val (cleanReply, generatedFiles) = processSariDocBlocks(context, finalRaw, userMessage, persona)
-        return Result.success(cleanReply to generatedFiles)
+        val (afterActions, actions) = extractSariActions(finalRaw)
+        val (cleanReply, generatedFiles) = processSariDocBlocks(context, afterActions, userMessage, persona)
+        return Result.success(SariChatResult(cleanReply, generatedFiles, actions))
+    }
+
+    private fun extractSariActions(raw: String): Pair<String, List<SariAction>> {
+        val actions = mutableListOf<SariAction>()
+        val rx = Regex("```sari-action\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        val clean = rx.replace(raw) { m ->
+            runCatching {
+                val obj = JSONObject(m.groupValues[1].trim())
+                actions.add(
+                    SariAction(
+                        action = obj.optString("action", ""),
+                        app = obj.optString("app", ""),
+                        target = obj.optString("target", ""),
+                        message = obj.optString("message", ""),
+                        delayMinutes = obj.optLong("delay_minutes", 0L),
+                        url = obj.optString("url", "")
+                    )
+                )
+            }
+            ""
+        }.trim()
+        return clean to actions
     }
 
     private fun callFreeCascade(messages: JSONArray): String? {
@@ -501,7 +543,20 @@ $docRule
             cooldownUntilMs[key] = System.currentTimeMillis() + coolMs
         }
 
-        // Pass 2: Dynamic discovery of live anonymous models on Pollinations
+        // Pass 2: Silent recovery — retry top fast models ignoring temporary cooldown so conversation never cuts off
+        val rescue = listOf(
+            Triple("https://text.pollinations.ai/openai", "openai", true),
+            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct", false),
+            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506", false),
+            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B", false),
+            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "DeepSeek-V4.1-Flash-1017", false)
+        )
+        for ((ep, mdl, pf) in rescue) {
+            val (ans, _) = postOpenAiCompatible(ep, mdl, messages, false, pf)
+            if (!ans.isNullOrBlank()) return ans
+        }
+
+        // Pass 3: Dynamic discovery of live anonymous models on Pollinations
         val discovered = discoverFreeModels().take(4)
         for (model in discovered) {
             val (ans, _) = postOpenAiCompatible("https://text.pollinations.ai/openai", model, messages, false, true)
@@ -749,15 +804,27 @@ $docRule
             }
             "image", "png", "jpg" -> {
                 val pr = spec.optString("prompt", title)
-                val imgUrl = "https://image.pollinations.ai/prompt/${URLEncoder.encode(pr, "UTF-8")}?width=1024&height=1024&nologo=true"
-                val imgBytes = runCatching {
-                    val c = (URL(imgUrl).openConnection() as HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 28000 }
-                    val b = c.inputStream.readBytes()
-                    c.disconnect()
-                    b
-                }.getOrNull() ?: return null
-                if (imgBytes.size < 1000) return null
-                Triple("png", "image/png", imgBytes)
+                val enc = URLEncoder.encode(pr, "UTF-8")
+                val urls = listOf(
+                    "https://image.pollinations.ai/prompt/$enc?width=1024&height=1024&model=flux&nologo=true&seed=${System.currentTimeMillis()}",
+                    "https://image.pollinations.ai/prompt/$enc?width=1024&height=1024&nologo=true"
+                )
+                var imgBytes: ByteArray? = null
+                for (u in urls) {
+                    val b = runCatching {
+                        val c = (URL(u).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 12000
+                            readTimeout = 25000
+                            setRequestProperty("User-Agent", "Mozilla/5.0")
+                        }
+                        val bytes = c.inputStream.readBytes()
+                        c.disconnect()
+                        if (bytes.size > 1500) bytes else null
+                    }.getOrNull()
+                    if (b != null) { imgBytes = b; break }
+                }
+                val finalImg = imgBytes ?: return null
+                Triple("jpg", "image/jpeg", finalImg)
             }
             "audio", "mp3" -> {
                 val spoken = spec.optString("prompt", spec.optString("body", title))
