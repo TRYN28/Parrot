@@ -42,6 +42,7 @@ enum class BrowserOverlay {
     REMOTE,
     PASSWORDS,
     DOWNLOADS,
+    SARI,
     SETTINGS
 }
 

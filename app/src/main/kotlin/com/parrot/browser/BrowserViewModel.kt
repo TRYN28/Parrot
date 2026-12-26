@@ -155,7 +155,14 @@ data class BrowserUiState(
     val remoteResultThumbs: Map<String, ImageBitmap> = emptyMap(),
     val remoteSearching: Boolean = false,
     val longPressTarget: LongPressContextTarget? = null,
-    val externalAppPrompt: ExternalAppPrompt? = null
+    val externalAppPrompt: ExternalAppPrompt? = null,
+    val sariMessages: List<SariChatMessage> = emptyList(),
+    val sariAttachments: List<SariAttachment> = emptyList(),
+    val sariLoading: Boolean = false,
+    val sariStatus: String = "Lista para ayudarte",
+    val sariPersona: String = "femenina",
+    val sariCallActive: Boolean = false,
+    val sariCallSubtitle: String = "Toca el micrófono para hablar con Sari"
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -227,6 +234,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeProfileId = prefs.getString("active_profile_id", "default") ?: "default",
                 remoteControlEnabled = prefs.getBoolean("remote_control_enabled", false),
                 remoteAccount = prefs.getString("remote_account", "") ?: "",
+                sariPersona = prefs.getString("sari_persona", "femenina") ?: "femenina",
                 downloads = loadSavedDownloads(),
                 tabs = if (restoredTabs.isNotEmpty()) restoredTabs else it.tabs,
                 activeTabId = if (restoredTabs.isNotEmpty()) restoredTabs.first().id else it.activeTabId
@@ -4117,6 +4125,233 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             loadRemoteResultThumbnails(results)
+        }
+    }
+
+    // ==================== SARI AI ====================
+    fun setSariPersona(persona: String) {
+        val clean = when (persona.lowercase(Locale.ROOT)) {
+            "masculina", "neutral" -> persona.lowercase(Locale.ROOT)
+            else -> "femenina"
+        }
+        prefs.edit().putString("sari_persona", clean).apply()
+        _uiState.update { it.copy(sariPersona = clean) }
+    }
+
+    fun clearSariChat() {
+        stopSariSpeech()
+        _uiState.update {
+            it.copy(
+                sariMessages = emptyList(),
+                sariAttachments = emptyList(),
+                sariLoading = false,
+                sariStatus = "Chat reiniciado · Lista para ayudarte"
+            )
+        }
+    }
+
+    fun addSariAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val app = getApplication<Application>()
+        _uiState.update { it.copy(sariStatus = "Leyendo ${uris.size} archivo(s)...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = mutableListOf<SariAttachment>()
+            uris.forEachIndexed { idx, uri ->
+                _uiState.update { it.copy(sariStatus = "Analizando archivo ${idx + 1}/${uris.size}...") }
+                runCatching { SariAiEngine.readAttachmentFromUri(app, uri) }.getOrNull()?.let { loaded.add(it) }
+            }
+            _uiState.update { st ->
+                st.copy(
+                    sariAttachments = st.sariAttachments + loaded,
+                    sariStatus = "${st.sariAttachments.size + loaded.size} archivo(s) listos"
+                )
+            }
+        }
+    }
+
+    fun removeSariAttachment(index: Int) {
+        _uiState.update { st ->
+            if (index !in st.sariAttachments.indices) st
+            else st.copy(sariAttachments = st.sariAttachments.toMutableList().apply { removeAt(index) })
+        }
+    }
+
+    fun sendSariMessage(text: String, includePageContext: Boolean = false, autoSpeakOnFinish: Boolean = false) {
+        val clean = text.trim()
+        val snap = _uiState.value
+        if (clean.isEmpty() && snap.sariAttachments.isEmpty()) return
+        if (snap.sariLoading) return
+
+        val prompt = clean.ifEmpty { "Analiza detalladamente todos los archivos adjuntos uno por uno y dame un resumen completo." }
+        val attached = snap.sariAttachments
+        val userMsg = SariChatMessage(
+            role = "user",
+            content = prompt,
+            attachmentsCount = attached.size
+        )
+        _uiState.update {
+            it.copy(
+                sariMessages = it.sariMessages + userMsg,
+                sariAttachments = emptyList(),
+                sariLoading = true,
+                sariStatus = "Sari está pensando...",
+                sariCallSubtitle = if (it.sariCallActive) "Sari está respondiendo..." else it.sariCallSubtitle
+            )
+        }
+
+        val app = getApplication<Application>()
+        val activeTab = snap.activeTab
+        val historySnapshot = snap.sariMessages
+        val persona = snap.sariPersona
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = SariAiEngine.sendChat(
+                context = app,
+                persona = persona,
+                history = historySnapshot,
+                userMessage = prompt,
+                attachments = attached,
+                pageTitle = activeTab.title,
+                pageUrl = activeTab.url,
+                includePageContext = includePageContext
+            )
+            result.onSuccess { (reply, files) ->
+                val assistantMsg = SariChatMessage(
+                    role = "assistant",
+                    content = reply,
+                    generatedFiles = files
+                )
+                _uiState.update {
+                    it.copy(
+                        sariMessages = it.sariMessages + assistantMsg,
+                        sariLoading = false,
+                        sariStatus = if (files.isNotEmpty()) "${files.size} documento(s) listo(s)" else "Lista para ayudarte",
+                        sariCallSubtitle = if (it.sariCallActive) reply.take(180) else it.sariCallSubtitle
+                    )
+                }
+                if (autoSpeakOnFinish || _uiState.value.sariCallActive) {
+                    speakSariText(reply)
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "No se pudo conectar con Sari."
+                _uiState.update {
+                    it.copy(
+                        sariLoading = false,
+                        sariStatus = msg,
+                        sariCallSubtitle = if (it.sariCallActive) msg else it.sariCallSubtitle,
+                        statusMessage = msg
+                    )
+                }
+            }
+        }
+    }
+
+    fun openSariGeneratedFile(file: SariGeneratedFile) {
+        val app = getApplication<Application>()
+        val f = File(file.localPath)
+        if (!f.exists()) {
+            _uiState.update { it.copy(statusMessage = "Archivo no encontrado: ${file.fileName}") }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", f)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, file.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Abrir ${file.fileName}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            _uiState.update { st -> st.copy(statusMessage = "Guardado en Descargas/Sari/${file.fileName}") }
+        }
+    }
+
+    fun shareSariGeneratedFile(file: SariGeneratedFile) {
+        val app = getApplication<Application>()
+        val f = File(file.localPath)
+        if (!f.exists()) return
+        runCatching {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", f)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = file.mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Compartir ${file.fileName}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun setSariCallActive(active: Boolean) {
+        if (!active) {
+            stopSariSpeech()
+        }
+        _uiState.update {
+            it.copy(
+                sariCallActive = active,
+                sariCallSubtitle = if (active) "Llamada con Sari activa · Toca Hablar" else "Toca el micrófono para hablar con Sari"
+            )
+        }
+    }
+
+    fun stopSariSpeech() {
+        runCatching { tts?.stop() }
+    }
+
+    fun speakSariText(text: String, onDone: (() -> Unit)? = null) {
+        val clean = text
+            .replace(Regex("```[\\s\\S]*?```"), "")
+            .replace(Regex("[*_#`~]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(1600)
+        if (clean.isBlank()) return
+        val app = getApplication<Application>()
+        val persona = _uiState.value.sariPersona
+        val doSpeak: (TextToSpeech) -> Unit = { engine ->
+            runCatching {
+                val esLocale = Locale("es", "MX")
+                engine.language = esLocale
+                val voices = engine.voices?.filter { it.locale.language.equals("es", ignoreCase = true) }.orEmpty()
+                val preferred = when (persona) {
+                    "masculina" -> voices.firstOrNull { v ->
+                        val n = v.name.lowercase(Locale.ROOT)
+                        (n.contains("male") || n.contains("esd") || n.contains("esf") || n.contains("jorge") || n.contains("alvaro")) && !v.isNetworkConnectionRequired
+                    } ?: voices.firstOrNull { it.name.lowercase(Locale.ROOT).contains("male") }
+                    "neutral" -> voices.firstOrNull { v -> !v.isNetworkConnectionRequired && v.quality >= android.speech.tts.Voice.QUALITY_HIGH }
+                    else -> voices.firstOrNull { v ->
+                        val n = v.name.lowercase(Locale.ROOT)
+                        (n.contains("female") || n.contains("esa") || n.contains("esc") || n.contains("dalia") || n.contains("elvira")) && !v.isNetworkConnectionRequired
+                    } ?: voices.firstOrNull { it.name.lowercase(Locale.ROOT).contains("female") }
+                } ?: voices.maxByOrNull { it.quality }
+                if (preferred != null) {
+                    engine.voice = preferred
+                }
+                engine.setPitch(
+                    when (persona) {
+                        "masculina" -> 0.88f
+                        "neutral" -> 1.0f
+                        else -> 1.06f
+                    }
+                )
+                engine.setSpeechRate(1.03f)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) { onDone?.invoke() }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { onDone?.invoke() }
+                })
+                engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "sari_${System.currentTimeMillis()}")
+            }
+        }
+        val existing = tts
+        if (existing != null && ttsReady) {
+            doSpeak(existing)
+        } else {
+            tts = TextToSpeech(app) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.let(doSpeak)
+                }
+            }
         }
     }
 

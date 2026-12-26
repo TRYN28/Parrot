@@ -105,6 +105,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Shadow
+import com.parrot.browser.SariAiEngine
+import com.parrot.browser.SariGeneratedFile
+import java.util.Locale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.layout.ContentScale
@@ -448,6 +455,27 @@ fun ParrotBrowserScreen(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+
+            // Sari AI Toolbar Button (right next to the 3-dots menu, purple Parrot emblem + black S with shadow)
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (state.activeOverlay == BrowserOverlay.SARI) Color(0x337C3AED) else Color.Transparent
+                    )
+                    .clickable {
+                        val next = if (state.activeOverlay == BrowserOverlay.SARI) {
+                            BrowserOverlay.NONE
+                        } else {
+                            BrowserOverlay.SARI
+                        }
+                        viewModel.setOverlay(next)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                SariLogoBadge(sizeDp = 28)
             }
 
             // Chrome Three-Dots Overflow Menu
@@ -1052,6 +1080,11 @@ fun ParrotBrowserScreen(
                     onOpenFolder = viewModel::openDownloadsFolder,
                     onOpenDownloadsTab = viewModel::openDownloadsTab,
                     onOpenSettings = { viewModel.setOverlay(BrowserOverlay.SETTINGS) }
+                )
+                BrowserOverlay.SARI -> SariAiOverlay(
+                    state = state,
+                    viewModel = viewModel,
+                    onBack = { viewModel.setOverlay(BrowserOverlay.NONE) }
                 )
                 BrowserOverlay.SETTINGS -> SettingsOverlay(
                     state = state,
@@ -6839,6 +6872,539 @@ private fun RemoteControlOverlay(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SariLogoBadge(sizeDp: Int = 28) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFFA855F7), Color(0xFF7C3AED), Color(0xFF4C1D95))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawCircle(
+                color = Color(0x44DDD6FE),
+                radius = w * 0.42f,
+                center = Offset(w * 0.34f, h * 0.30f)
+            )
+            // Rounded downward-pointing Parrot center shield in soft lavender
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.24f, h * 0.24f)
+                quadraticTo(w * 0.50f, h * 0.16f, w * 0.76f, h * 0.24f)
+                quadraticTo(w * 0.80f, h * 0.54f, w * 0.50f, h * 0.84f)
+                quadraticTo(w * 0.20f, h * 0.54f, w * 0.24f, h * 0.24f)
+                close()
+            }
+            drawPath(path = path, color = Color(0xFFE9D5FF))
+        }
+        Text(
+            text = "S",
+            color = Color(0xFF0A0A0D),
+            fontSize = (sizeDp * 0.54f).sp,
+            fontWeight = FontWeight.Black,
+            style = TextStyle(
+                shadow = Shadow(
+                    color = Color(0xCC2E1065),
+                    offset = Offset(2.2f, 2.2f),
+                    blurRadius = 3.5f
+                )
+            )
+        )
+    }
+}
+
+@Composable
+private fun SariAiOverlay(
+    state: BrowserUiState,
+    viewModel: BrowserViewModel,
+    onBack: () -> Unit
+) {
+    val colors = LocalParrotColors.current
+    val sariPurple = Color(0xFF7C3AED)
+    val sariPurpleSoft = Color(0x267C3AED)
+    var inputText by remember { mutableStateOf("") }
+    var includePage by remember { mutableStateOf(false) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addSariAttachments(uris)
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!spoken.isNullOrBlank()) {
+            if (state.sariCallActive) {
+                viewModel.sendSariMessage(spoken, includePageContext = includePage, autoSpeakOnFinish = true)
+            } else {
+                inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+            }
+        }
+    }
+
+    fun launchVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Habla con Sari...")
+        }
+        runCatching { voiceLauncher.launch(intent) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceMuted)
+                    .clickable {
+                        viewModel.setSariCallActive(false)
+                        onBack()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(VectorIcons.BackArrow, "Volver", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+            }
+            SariLogoBadge(sizeDp = 32)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Sari AI", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    state.sariStatus,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (state.sariCallActive) sariPurple else sariPurpleSoft)
+                    .clickable { viewModel.setSariCallActive(!state.sariCallActive) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    if (state.sariCallActive) "Colgar" else "Llamada",
+                    color = if (state.sariCallActive) Color.White else sariPurple,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceMuted)
+                    .clickable { viewModel.clearSariChat() }
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
+            ) {
+                Text("Nuevo", color = colors.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Persona / Voice selector
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("Voz:", color = colors.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            listOf("femenina" to "Femenina", "masculina" to "Masculina", "neutral" to "Neutral").forEach { (key, label) ->
+                val active = state.sariPersona == key
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) sariPurple else colors.surfaceMuted)
+                        .clickable { viewModel.setSariPersona(key) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        label,
+                        color = if (active) Color.White else colors.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (includePage) sariPurpleSoft else colors.surfaceMuted)
+                    .clickable { includePage = !includePage }
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    if (includePage) "Web: Sí" else "Web: No",
+                    color = if (includePage) sariPurple else colors.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (state.sariCallActive) {
+            // Live Voice Call UI
+            val pulse by rememberInfiniteTransition(label = "sariCall").animateFloat(
+                initialValue = 0.92f,
+                targetValue = 1.12f,
+                animationSpec = infiniteRepeatable(tween(950), RepeatMode.Reverse),
+                label = "sariOrb"
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(136.dp)
+                        .scale(pulse)
+                        .clip(CircleShape)
+                        .background(Color(0x287C3AED)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SariLogoBadge(sizeDp = 92)
+                }
+                Spacer(modifier = Modifier.height(22.dp))
+                Text(
+                    "Llamada de voz con Sari",
+                    color = colors.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    state.sariCallSubtitle,
+                    color = colors.textSecondary,
+                    fontSize = 13.5.sp,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(28.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(sariPurple)
+                            .clickable { launchVoiceInput() }
+                            .padding(horizontal = 24.dp, vertical = 14.dp)
+                    ) {
+                        Text("Hablar ahora", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(colors.surfaceMuted)
+                            .clickable { viewModel.stopSariSpeech() }
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                    ) {
+                        Text("Silenciar", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else {
+            // Quick actions
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val actions = listOf(
+                    "Resumir página" to ("Resume de forma clara y estructurada la página actual." to true),
+                    "Crear Word" to ("Crea un documento Word (.docx) bien estructurado sobre: " to false),
+                    "Crear Excel" to ("Crea una hoja de cálculo Excel (.xlsx) organizada con tabla de datos sobre: " to false),
+                    "PowerPoint" to ("Crea una presentación PowerPoint (.pptx) completa con diapositivas sobre: " to false),
+                    "Guía PDF" to ("Crea una guía de estudio lista para PDF sobre: " to false),
+                    "Diseño Canva" to ("Crea una plantilla visual decorada estilo Canva sobre: " to false)
+                )
+                items(actions) { (label, pair) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surface)
+                            .clickable {
+                                if (pair.second) {
+                                    viewModel.sendSariMessage(pair.first, includePageContext = true)
+                                } else {
+                                    inputText = pair.first
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(label, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            // Messages feed
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                if (state.sariMessages.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(colors.surface)
+                                .padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SariLogoBadge(sizeDp = 54)
+                            Text("Hola, soy Sari", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Pídeme resúmenes, análisis de datos, guías de estudio, documentos Word, Excel, PowerPoint, PDF o diseños estilo Canva. Puedes adjuntar archivos sin límite o llamarme por voz.",
+                                color = colors.textSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+                items(state.sariMessages) { msg ->
+                    val isUser = msg.role == "user"
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 310.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isUser) sariPurple else colors.surface)
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isUser && msg.attachmentsCount > 0) {
+                                Text(
+                                    "${msg.attachmentsCount} archivo(s) adjunto(s)",
+                                    color = Color(0xFFE9D5FF),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = msg.content,
+                                color = if (isUser) Color.White else colors.textPrimary,
+                                fontSize = 13.5.sp
+                            )
+                            if (!isUser) {
+                                msg.generatedFiles.forEach { file: SariGeneratedFile ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(sariPurpleSoft)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                file.title,
+                                                color = colors.textPrimary,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${file.kind} · ${file.fileName}",
+                                                color = colors.textSecondary,
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(sariPurple)
+                                                .clickable { viewModel.openSariGeneratedFile(file) }
+                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("Abrir", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(colors.surface)
+                                                .clickable { viewModel.shareSariGeneratedFile(file) }
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("Enviar", color = colors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.surfaceMuted)
+                                            .clickable { viewModel.speakSariText(msg.content) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Escuchar", color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.sariLoading) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surface)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text("Sari está preparando tu respuesta...", color = sariPurple, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            // Unlimited attachments strip
+            if (state.sariAttachments.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surface)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(state.sariAttachments.indices.toList()) { idx ->
+                        val att = state.sariAttachments[idx]
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(sariPurpleSoft)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "${att.name} (${SariAiEngine.formatSize(att.sizeBytes)})",
+                                color = colors.textPrimary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 160.dp)
+                            )
+                            Text(
+                                "✕",
+                                color = sariPurple,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { viewModel.removeSariAttachment(idx) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom composer (Unlimited files + Voice-to-Text + Input + Send)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface)
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceMuted)
+                        .clickable { filePicker.launch(arrayOf("*/*")) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(sariPurpleSoft)
+                        .clickable { launchVoiceInput() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Voz", color = sariPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.surfaceMuted)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    if (inputText.isEmpty()) {
+                        Text("Pregúntale algo a Sari...", color = colors.textSecondary, fontSize = 13.5.sp)
+                    }
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                        cursorBrush = SolidColor(sariPurple),
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (state.sariLoading) colors.surfaceMuted else sariPurple)
+                        .clickable(enabled = !state.sariLoading) {
+                            val toSend = inputText
+                            inputText = ""
+                            viewModel.sendSariMessage(toSend, includePageContext = includePage)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text("Enviar", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
