@@ -7299,6 +7299,53 @@ private fun SariAiOverlay(
                                         SariLogoBadge(sizeDp = 26)
                                     }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (msg.workSteps.isNotEmpty()) {
+                                            var stepsOpen by remember(msg.timestamp) { mutableStateOf(false) }
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(bgPill)
+                                                    .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 360f))
+                                                    .clickable { stepsOpen = !stepsOpen }
+                                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text("✦", color = Color(0xFFC084FC), fontSize = 11.sp)
+                                                    Text(
+                                                        "Sari completó ${msg.workSteps.size} paso(s)${if (msg.totalMs > 0) " · ${(msg.totalMs / 1000).coerceAtLeast(1)}s" else ""}",
+                                                        color = txtSub,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(if (stepsOpen) "▴" else "▾", color = txtSub, fontSize = 11.sp)
+                                                }
+                                                if (stepsOpen) {
+                                                    msg.workSteps.forEach { st ->
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                        ) {
+                                                            Text("✓", color = Color(0xFF22C55E), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(st.label, color = txtMain, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                                if (st.detail.isNotBlank()) {
+                                                                    Text(st.detail, color = txtSub, fontSize = 10.5.sp)
+                                                                }
+                                                            }
+                                                            Text("${(st.elapsedMs / 1000).coerceAtLeast(1)}s", color = txtSub, fontSize = 10.sp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         SelectionContainer {
                                             Text(
                                                 text = parseSariMarkdown(msg.content, sariPurple),
@@ -7364,9 +7411,87 @@ private fun SariAiOverlay(
                         }
                         if (state.sariLoading) {
                             item {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                var liveExpanded by remember { mutableStateOf(true) }
+                                var liveElapsedSec by remember(state.sariWorkStartedMs) { mutableLongStateOf(1L) }
+                                LaunchedEffect(state.sariLoading, state.sariWorkStartedMs) {
+                                    while (state.sariLoading) {
+                                        if (state.sariWorkStartedMs > 0L) {
+                                            liveElapsedSec = ((System.currentTimeMillis() - state.sariWorkStartedMs) / 1000L).coerceAtLeast(1L)
+                                        }
+                                        kotlinx.coroutines.delay(500L)
+                                    }
+                                }
+                                val shimmerX by rememberInfiniteTransition(label = "sariShimmer").animateFloat(
+                                    initialValue = -180f,
+                                    targetValue = 620f,
+                                    animationSpec = infiniteRepeatable(tween(1700), RepeatMode.Restart),
+                                    label = "sariShimmerPos"
+                                )
+                                val shimmerBrush = Brush.linearGradient(
+                                    colors = listOf(txtSub, Color.White, txtSub),
+                                    start = Offset(shimmerX, 0f),
+                                    end = Offset(shimmerX + 190f, 0f)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
                                     Box(modifier = Modifier.scale(speakPulse)) { SariLogoBadge(sizeDp = 24) }
-                                    Text("Sari está pensando...", color = txtSub, fontSize = 13.sp)
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(bgPill)
+                                            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 360f))
+                                            .clickable { liveExpanded = !liveExpanded }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = state.sariStatus.ifBlank { "Trabajando en tu solicitud..." },
+                                                style = TextStyle(brush = shimmerBrush, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val etaTxt = if (state.sariEtaSecs > 0) " · ~${state.sariEtaSecs}s" else ""
+                                            Text("${liveElapsedSec}s$etaTxt ${if (liveExpanded) "▴" else "▾"}", color = txtSub, fontSize = 10.5.sp)
+                                        }
+                                        if (liveExpanded && state.sariLiveSteps.isNotEmpty()) {
+                                            state.sariLiveSteps.forEach { st ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                ) {
+                                                    val dotColor = when (st.state) {
+                                                        "done" -> Color(0xFF22C55E)
+                                                        "retry" -> Color(0xFFF59E0B)
+                                                        else -> Color(0xFFA855F7)
+                                                    }
+                                                    val sym = when (st.state) {
+                                                        "done" -> "✓"
+                                                        "retry" -> "↻"
+                                                        else -> "●"
+                                                    }
+                                                    Text(sym, color = dotColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(st.label, color = txtMain, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                        if (st.detail.isNotBlank()) {
+                                                            Text(st.detail, color = txtSub, fontSize = 10.5.sp)
+                                                        }
+                                                    }
+                                                    Text("${(st.elapsedMs / 1000).coerceAtLeast(0)}s", color = txtSub, fontSize = 10.sp)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

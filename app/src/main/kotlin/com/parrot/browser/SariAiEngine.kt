@@ -41,12 +41,21 @@ data class SariGeneratedFile(
     val mimeType: String
 )
 
+data class SariWorkStep(
+    val label: String,
+    val detail: String = "",
+    val state: String = "running", // "running" | "done" | "retry"
+    val elapsedMs: Long = 0L
+)
+
 data class SariChatMessage(
     val role: String, // "user" | "assistant"
     val content: String,
     val timestamp: Long = System.currentTimeMillis(),
     val generatedFiles: List<SariGeneratedFile> = emptyList(),
-    val attachmentsCount: Int = 0
+    val attachmentsCount: Int = 0,
+    val workSteps: List<SariWorkStep> = emptyList(),
+    val totalMs: Long = 0L
 )
 
 data class SariAction(
@@ -61,7 +70,9 @@ data class SariAction(
 data class SariChatResult(
     val text: String,
     val generatedFiles: List<SariGeneratedFile> = emptyList(),
-    val actions: List<SariAction> = emptyList()
+    val actions: List<SariAction> = emptyList(),
+    val workSteps: List<SariWorkStep> = emptyList(),
+    val totalMs: Long = 0L
 )
 
 data class SariChatThread(
@@ -418,8 +429,26 @@ $docRule
         pageUrl: String,
         includePageContext: Boolean,
         voiceMode: Boolean = false,
-        cameraImageDataUrl: String? = null
+        cameraImageDataUrl: String? = null,
+        onProgress: ((String, List<SariWorkStep>, Int) -> Unit)? = null
     ): Result<SariChatResult> {
+        val startedMs = System.currentTimeMillis()
+        val steps = mutableListOf<SariWorkStep>()
+        val lowReq = userMessage.lowercase(Locale.ROOT)
+        val wantsDoc = listOf("word", "excel", "powerpoint", "pdf", "canva", "imagen", "código", "documento", "audio").any { lowReq.contains(it) }
+        var etaSecs = if (wantsDoc) 14 else 6
+
+        fun pushStep(label: String, detail: String, state: String, eta: Int) {
+            if (steps.isNotEmpty() && steps.last().state == "running") {
+                val prev = steps.last()
+                steps[steps.lastIndex] = prev.copy(state = "done", elapsedMs = System.currentTimeMillis() - startedMs)
+            }
+            steps.add(SariWorkStep(label, detail, state, System.currentTimeMillis() - startedMs))
+            onProgress?.invoke(label, steps.toList(), eta)
+        }
+
+        pushStep("Analizando tu solicitud", "Preparando contexto y plan de trabajo", "running", etaSecs)
+
         val messagesJson = JSONArray()
         messagesJson.put(JSONObject().apply {
             put("role", "system")
@@ -437,7 +466,13 @@ $docRule
         if (!cameraImageDataUrl.isNullOrBlank()) visionUrls.add(cameraImageDataUrl)
         attachments.mapNotNull { it.imageDataUrl }.take(3).forEach { visionUrls.add(it) }
 
-        val urlCtx = extractUrlsContext(userMessage)
+        val urlCtx = if (userMessage.contains("http://") || userMessage.contains("https://")) {
+            pushStep("Leyendo enlaces y videos", "Extrayendo título, descripción y transcripción", "running", etaSecs + 4)
+            extractUrlsContext(userMessage)
+        } else ""
+        if (attachments.isNotEmpty()) {
+            pushStep("Leyendo archivos adjuntos", "Analizando ${attachments.size} archivo(s) adjunto(s)", "running", etaSecs)
+        }
         val fullUser = StringBuilder()
         if (includePageContext && pageUrl.startsWith("http")) {
             fullUser.append("[Contexto de página activa en Parrot]\nTítulo: $pageTitle\nURL: $pageUrl\n\n")
@@ -473,6 +508,7 @@ $docRule
 
         var rawReply: String? = null
         if (hasVision) {
+            pushStep("Analizando imagen con Visión", "Observando detalles visuales de tu captura/cámara", "running", 9)
             val visionModels = listOf(
                 Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct", false),
                 Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3-vl-30b-a3b", false),
@@ -494,14 +530,33 @@ $docRule
             }
         }
         if (rawReply == null) {
+            etaSecs = if (wantsDoc) 11 else 5
+            pushStep(
+                if (wantsDoc) "Pensando y estructurando tu entrega" else "Pensando en la mejor respuesta",
+                "Razonando paso a paso con Sari",
+                "running",
+                etaSecs
+            )
             rawReply = callFreeCascade(messagesJson)
         }
         val finalRaw = rawReply
             ?: return Result.failure(Exception("Dame un momentito y vuelve a enviármelo para darte una respuesta completa."))
 
         val (afterActions, actions) = extractSariActions(finalRaw)
+        if (wantsDoc || afterActions.contains("```sari-doc") || afterActions.contains("```json")) {
+            pushStep("Editando y compilando tu archivo", "Generando el archivo final listo para abrir", "running", 3)
+        }
         val (cleanReply, generatedFiles) = processSariDocBlocks(context, afterActions, userMessage, persona)
-        return Result.success(SariChatResult(cleanReply, generatedFiles, actions))
+        if (actions.isNotEmpty()) {
+            pushStep("Ejecutando acciones en el dispositivo", "${actions.size} acción(es) en curso", "running", 1)
+        }
+        if (steps.isNotEmpty()) {
+            val last = steps.last()
+            steps[steps.lastIndex] = last.copy(state = "done", elapsedMs = System.currentTimeMillis() - startedMs)
+        }
+        val totalMs = System.currentTimeMillis() - startedMs
+        onProgress?.invoke("Completado", steps.toList(), 0)
+        return Result.success(SariChatResult(cleanReply, generatedFiles, actions, steps.toList(), totalMs))
     }
 
     private fun extractSariActions(raw: String): Pair<String, List<SariAction>> {

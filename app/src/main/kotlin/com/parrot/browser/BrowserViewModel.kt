@@ -169,6 +169,9 @@ data class BrowserUiState(
     val sariAttachments: List<SariAttachment> = emptyList(),
     val sariLoading: Boolean = false,
     val sariStatus: String = "En línea",
+    val sariLiveSteps: List<SariWorkStep> = emptyList(),
+    val sariEtaSecs: Int = 0,
+    val sariWorkStartedMs: Long = 0L,
     val sariPersona: String = "femenina",
     val sariCallActive: Boolean = false,
     val sariCallSubtitle: String = "Escuchándote... habla con naturalidad",
@@ -4330,7 +4333,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 sariMessages = nextMsgs,
                 sariAttachments = emptyList(),
                 sariLoading = true,
-                sariStatus = "Sari está pensando...",
+                sariStatus = "Analizando tu solicitud...",
+                sariLiveSteps = emptyList(),
+                sariEtaSecs = 8,
+                sariWorkStartedMs = System.currentTimeMillis(),
                 sariCallSubtitle = if (it.sariCallActive) "Sari está pensando..." else it.sariCallSubtitle
             )
         }
@@ -4354,7 +4360,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 pageUrl = activeTab.url,
                 includePageContext = includePageContext,
                 voiceMode = voiceMode,
-                cameraImageDataUrl = camDataUrl
+                cameraImageDataUrl = camDataUrl,
+                onProgress = { label, steps, eta ->
+                    _uiState.update { st ->
+                        st.copy(
+                            sariStatus = label,
+                            sariLiveSteps = steps,
+                            sariEtaSecs = eta
+                        )
+                    }
+                }
             )
             result.onSuccess { chatRes ->
                 val reply = chatRes.text
@@ -4362,13 +4377,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val assistantMsg = SariChatMessage(
                     role = "assistant",
                     content = reply,
-                    generatedFiles = files
+                    generatedFiles = files,
+                    workSteps = chatRes.workSteps,
+                    totalMs = chatRes.totalMs
                 )
                 val updatedMsgs = _uiState.value.sariMessages + assistantMsg
                 _uiState.update {
                     it.copy(
                         sariMessages = updatedMsgs,
                         sariLoading = false,
+                        sariLiveSteps = emptyList(),
+                        sariEtaSecs = 0,
+                        sariWorkStartedMs = 0L,
                         sariStatus = if (files.isNotEmpty()) "${files.size} archivo(s) listo(s)" else "En línea",
                         sariCallSubtitle = if (it.sariCallActive) reply.take(200) else it.sariCallSubtitle
                     )
