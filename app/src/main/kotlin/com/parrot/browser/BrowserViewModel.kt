@@ -16,8 +16,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.os.Bundle
 import java.net.URLEncoder
 import java.util.Locale
 import android.media.AudioAttributes
@@ -157,12 +161,17 @@ data class BrowserUiState(
     val longPressTarget: LongPressContextTarget? = null,
     val externalAppPrompt: ExternalAppPrompt? = null,
     val sariMessages: List<SariChatMessage> = emptyList(),
+    val sariThreads: List<SariChatThread> = emptyList(),
+    val sariActiveThreadId: String = "",
     val sariAttachments: List<SariAttachment> = emptyList(),
     val sariLoading: Boolean = false,
-    val sariStatus: String = "Lista para ayudarte",
+    val sariStatus: String = "26+ motores gratuitos listos",
     val sariPersona: String = "femenina",
     val sariCallActive: Boolean = false,
-    val sariCallSubtitle: String = "Toca el micrófono para hablar con Sari"
+    val sariCallSubtitle: String = "Escuchándote... habla con naturalidad",
+    val sariMicActive: Boolean = false,
+    val sariVoiceRms: Float = 0f,
+    val sariPartialTranscript: String = ""
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -202,6 +211,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var rewardsJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var sariSpeechRecognizer: SpeechRecognizer? = null
+    private var sariAutoSendVoice: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var remotePollJob: Job? = null
     private var lastRemoteThumbUrl: String = ""
     private val pausedDownloadIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -235,6 +247,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 remoteControlEnabled = prefs.getBoolean("remote_control_enabled", false),
                 remoteAccount = prefs.getString("remote_account", "") ?: "",
                 sariPersona = prefs.getString("sari_persona", "femenina") ?: "femenina",
+                sariThreads = loadSariThreads(),
                 downloads = loadSavedDownloads(),
                 tabs = if (restoredTabs.isNotEmpty()) restoredTabs else it.tabs,
                 activeTabId = if (restoredTabs.isNotEmpty()) restoredTabs.first().id else it.activeTabId
@@ -4129,6 +4142,103 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // ==================== SARI AI ====================
+    private fun loadSariThreads(): List<SariChatThread> {
+        val raw = prefs.getString("sari_threads_v1", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val mArr = obj.optJSONArray("messages") ?: JSONArray()
+                val msgs = (0 until mArr.length()).mapNotNull { k ->
+                    val mo = mArr.optJSONObject(k) ?: return@mapNotNull null
+                    SariChatMessage(
+                        role = mo.optString("role", "user"),
+                        content = mo.optString("content", ""),
+                        timestamp = mo.optLong("timestamp", System.currentTimeMillis()),
+                        attachmentsCount = mo.optInt("attachmentsCount", 0)
+                    )
+                }
+                SariChatThread(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    title = obj.optString("title", "Conversación con Sari"),
+                    updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                    messages = msgs
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveSariThreads(threads: List<SariChatThread>) {
+        val arr = JSONArray()
+        threads.take(40).forEach { t ->
+            val mArr = JSONArray()
+            t.messages.takeLast(40).forEach { m ->
+                mArr.put(JSONObject().apply {
+                    put("role", m.role)
+                    put("content", m.content)
+                    put("timestamp", m.timestamp)
+                    put("attachmentsCount", m.attachmentsCount)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", t.id)
+                put("title", t.title)
+                put("updatedAt", t.updatedAt)
+                put("messages", mArr)
+            })
+        }
+        prefs.edit().putString("sari_threads_v1", arr.toString()).apply()
+    }
+
+    private fun persistCurrentSariThread(msgs: List<SariChatMessage>) {
+        if (msgs.isEmpty()) return
+        val curId = _uiState.value.sariActiveThreadId.ifBlank { "sari_${System.currentTimeMillis()}" }
+        val title = msgs.firstOrNull { it.role == "user" }?.content?.take(38)?.ifBlank { "Conversación con Sari" } ?: "Conversación con Sari"
+        val updated = SariChatThread(curId, title, System.currentTimeMillis(), msgs)
+        val newList = listOf(updated) + _uiState.value.sariThreads.filterNot { it.id == curId }
+        saveSariThreads(newList)
+        _uiState.update { it.copy(sariActiveThreadId = curId, sariThreads = newList) }
+    }
+
+    fun newSariChat() {
+        stopSariSpeech()
+        stopSariVoiceListening()
+        _uiState.update {
+            it.copy(
+                sariActiveThreadId = "sari_${System.currentTimeMillis()}",
+                sariMessages = emptyList(),
+                sariAttachments = emptyList(),
+                sariLoading = false,
+                sariStatus = "26+ motores gratuitos listos"
+            )
+        }
+    }
+
+    fun selectSariThread(id: String) {
+        val found = _uiState.value.sariThreads.firstOrNull { it.id == id } ?: return
+        stopSariSpeech()
+        _uiState.update {
+            it.copy(
+                sariActiveThreadId = found.id,
+                sariMessages = found.messages,
+                sariLoading = false,
+                sariStatus = "26+ motores gratuitos listos"
+            )
+        }
+    }
+
+    fun deleteSariThread(id: String) {
+        val remaining = _uiState.value.sariThreads.filterNot { it.id == id }
+        saveSariThreads(remaining)
+        _uiState.update { st ->
+            if (st.sariActiveThreadId == id) {
+                st.copy(sariThreads = remaining, sariActiveThreadId = "", sariMessages = emptyList())
+            } else {
+                st.copy(sariThreads = remaining)
+            }
+        }
+    }
+
     fun setSariPersona(persona: String) {
         val clean = when (persona.lowercase(Locale.ROOT)) {
             "masculina", "neutral" -> persona.lowercase(Locale.ROOT)
@@ -4139,15 +4249,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun clearSariChat() {
-        stopSariSpeech()
-        _uiState.update {
-            it.copy(
-                sariMessages = emptyList(),
-                sariAttachments = emptyList(),
-                sariLoading = false,
-                sariStatus = "Chat reiniciado · Lista para ayudarte"
-            )
-        }
+        newSariChat()
     }
 
     fun addSariAttachments(uris: List<Uri>) {
@@ -4189,20 +4291,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             content = prompt,
             attachmentsCount = attached.size
         )
+        val nextMsgs = snap.sariMessages + userMsg
         _uiState.update {
             it.copy(
-                sariMessages = it.sariMessages + userMsg,
+                sariMessages = nextMsgs,
                 sariAttachments = emptyList(),
                 sariLoading = true,
                 sariStatus = "Sari está pensando...",
-                sariCallSubtitle = if (it.sariCallActive) "Sari está respondiendo..." else it.sariCallSubtitle
+                sariCallSubtitle = if (it.sariCallActive) "Sari está pensando..." else it.sariCallSubtitle
             )
         }
+        persistCurrentSariThread(nextMsgs)
 
         val app = getApplication<Application>()
         val activeTab = snap.activeTab
         val historySnapshot = snap.sariMessages
         val persona = snap.sariPersona
+        val voiceMode = autoSpeakOnFinish || snap.sariCallActive
 
         viewModelScope.launch(Dispatchers.IO) {
             val result = SariAiEngine.sendChat(
@@ -4213,7 +4318,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 attachments = attached,
                 pageTitle = activeTab.title,
                 pageUrl = activeTab.url,
-                includePageContext = includePageContext
+                includePageContext = includePageContext,
+                voiceMode = voiceMode
             )
             result.onSuccess { (reply, files) ->
                 val assistantMsg = SariChatMessage(
@@ -4221,16 +4327,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     content = reply,
                     generatedFiles = files
                 )
+                val updatedMsgs = _uiState.value.sariMessages + assistantMsg
                 _uiState.update {
                     it.copy(
-                        sariMessages = it.sariMessages + assistantMsg,
+                        sariMessages = updatedMsgs,
                         sariLoading = false,
-                        sariStatus = if (files.isNotEmpty()) "${files.size} documento(s) listo(s)" else "Lista para ayudarte",
-                        sariCallSubtitle = if (it.sariCallActive) reply.take(180) else it.sariCallSubtitle
+                        sariStatus = if (files.isNotEmpty()) "${files.size} documento(s) listo(s)" else "26+ motores gratuitos listos",
+                        sariCallSubtitle = if (it.sariCallActive) reply.take(200) else it.sariCallSubtitle
                     )
                 }
-                if (autoSpeakOnFinish || _uiState.value.sariCallActive) {
-                    speakSariText(reply)
+                persistCurrentSariThread(updatedMsgs)
+                if (voiceMode) {
+                    speakSariText(reply) {
+                        // Continuous hands-free loop: automatically resume listening once Sari finishes speaking!
+                        if (_uiState.value.sariCallActive) {
+                            mainHandler.postDelayed({
+                                if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
+                                    startSariVoiceListening(autoSend = true)
+                                }
+                            }, 350L)
+                        }
+                    }
                 }
             }.onFailure { err ->
                 val msg = err.message ?: "No se pudo conectar con Sari."
@@ -4243,6 +4360,106 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             }
+        }
+    }
+
+    fun startSariVoiceListening(autoSend: Boolean, onTranscriptReady: ((String) -> Unit)? = null) {
+        val app = getApplication<Application>()
+        sariAutoSendVoice = autoSend
+        mainHandler.post {
+            runCatching {
+                stopSariSpeech()
+                sariSpeechRecognizer?.destroy()
+                if (!SpeechRecognizer.isRecognitionAvailable(app)) {
+                    _uiState.update {
+                        it.copy(
+                            sariMicActive = false,
+                            sariStatus = "Reconocimiento de voz no disponible en este dispositivo"
+                        )
+                    }
+                    return@post
+                }
+                val sr = SpeechRecognizer.createSpeechRecognizer(app)
+                sariSpeechRecognizer = sr
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        _uiState.update {
+                            it.copy(
+                                sariMicActive = true,
+                                sariPartialTranscript = "",
+                                sariCallSubtitle = if (it.sariCallActive) "Te escucho... habla con naturalidad" else it.sariCallSubtitle
+                            )
+                        }
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                        _uiState.update { it.copy(sariVoiceRms = norm) }
+                    }
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
+                    }
+                    override fun onError(error: Int) {
+                        _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
+                        if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
+                            mainHandler.postDelayed({
+                                if (_uiState.value.sariCallActive && !_uiState.value.sariMicActive && !_uiState.value.sariLoading) {
+                                    startSariVoiceListening(autoSend = true)
+                                }
+                            }, 700L)
+                        }
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f, sariPartialTranscript = spoken) }
+                        if (spoken.isNotBlank()) {
+                            if (sariAutoSendVoice || _uiState.value.sariCallActive) {
+                                sendSariMessage(spoken, includePageContext = false, autoSpeakOnFinish = true)
+                            } else {
+                                onTranscriptReady?.invoke(spoken)
+                            }
+                        } else if (_uiState.value.sariCallActive) {
+                            mainHandler.postDelayed({
+                                if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
+                                    startSariVoiceListening(autoSend = true)
+                                }
+                            }, 550L)
+                        }
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                        if (partial.isNotBlank()) {
+                            _uiState.update {
+                                it.copy(
+                                    sariPartialTranscript = partial,
+                                    sariCallSubtitle = if (it.sariCallActive) partial else it.sariCallSubtitle
+                                )
+                            }
+                        }
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                }
+                sr.startListening(intent)
+            }
+        }
+    }
+
+    fun stopSariVoiceListening() {
+        mainHandler.post {
+            runCatching {
+                sariSpeechRecognizer?.stopListening()
+                sariSpeechRecognizer?.cancel()
+                sariSpeechRecognizer?.destroy()
+                sariSpeechRecognizer = null
+            }
+            _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
         }
     }
 
@@ -4283,12 +4500,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setSariCallActive(active: Boolean) {
         if (!active) {
             stopSariSpeech()
+            stopSariVoiceListening()
         }
         _uiState.update {
             it.copy(
                 sariCallActive = active,
-                sariCallSubtitle = if (active) "Llamada con Sari activa · Toca Hablar" else "Toca el micrófono para hablar con Sari"
+                sariCallSubtitle = if (active) "¡Hola! Soy Sari, te escucho..." else "Escuchándote... habla con naturalidad"
             )
+        }
+        if (active) {
+            speakSariText("¡Hola! Soy Sari, qué gusto escucharte. Dime, ¿en qué te ayudo hoy?") {
+                if (_uiState.value.sariCallActive) {
+                    startSariVoiceListening(autoSend = true)
+                }
+            }
         }
     }
 

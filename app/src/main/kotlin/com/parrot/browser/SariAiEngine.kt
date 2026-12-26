@@ -46,13 +46,73 @@ data class SariChatMessage(
     val attachmentsCount: Int = 0
 )
 
+data class SariChatThread(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<SariChatMessage>
+)
+
+private data class FreeProviderSlot(
+    val label: String,
+    val endpoint: String,
+    val model: String,
+    val sendAuth: Boolean = false,
+    val privateFlag: Boolean = false
+)
+
 object SariAiEngine {
 
-    private fun buildSystemPrompt(persona: String): String {
+    private val roundRobinIdx = java.util.concurrent.atomic.AtomicInteger(0)
+    private val cooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private val providerPool = listOf(
+        // OVHcloud AI Endpoints Anonymous Pool (19 open-weight frontier models, ZERO API Key)
+        FreeProviderSlot("OVH · Qwen3.5-397B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B"),
+        FreeProviderSlot("OVH · Llama-3.3-70B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+        FreeProviderSlot("OVH · Mistral-Small-3.2", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506"),
+        FreeProviderSlot("OVH · DeepSeek-V4.1", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "DeepSeek-V4.1-Flash-1017"),
+        FreeProviderSlot("OVH · GPT-OSS-120B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "gpt-oss-120b"),
+        FreeProviderSlot("OVH · Qwen2.5-VL-72B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct"),
+        FreeProviderSlot("OVH · Qwen3.8-27B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.8-27B"),
+        FreeProviderSlot("OVH · Qwen3.6-35B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3.6-35b-a3b"),
+        FreeProviderSlot("OVH · Qwen3.6-27B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.6-27B"),
+        FreeProviderSlot("OVH · Gemma-4-26B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "gemma-4-26b-a4b"),
+        FreeProviderSlot("OVH · Nemotron3-Omni-30B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "nemotron3-omni-30b"),
+        FreeProviderSlot("OVH · Nemotron3-Nano-30B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "nemotron3-nano-30b"),
+        FreeProviderSlot("OVH · Qwen3-VL-30B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3-vl-30b-a3b"),
+        FreeProviderSlot("OVH · GPT-OSS-20B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "gpt-oss-20b"),
+        FreeProviderSlot("OVH · Qwen3.5-9B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-9B"),
+        FreeProviderSlot("OVH · Laguna-XS-2.1", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "laguna-xs-2.1"),
+        FreeProviderSlot("OVH · Olala-Mini", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-mini-7A1B"),
+        FreeProviderSlot("OVH · Olala-Summarise", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-summarise"),
+        FreeProviderSlot("OVH · Olala-Translate", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-translate"),
+        // Pollinations OpenAI Gateway
+        FreeProviderSlot("Pollinations · OpenAI", "https://text.pollinations.ai/openai", "openai", sendAuth = false, privateFlag = true),
+        FreeProviderSlot("Pollinations · Fast", "https://text.pollinations.ai/openai", "openai-fast", sendAuth = false, privateFlag = true),
+        // LLM7.io Anonymous OpenAI Gateway
+        FreeProviderSlot("LLM7 · Default", "https://api.llm7.io/v1/chat/completions", "default", sendAuth = true),
+        FreeProviderSlot("LLM7 · Fast", "https://api.llm7.io/v1/chat/completions", "fast", sendAuth = true),
+        FreeProviderSlot("LLM7 · GPT-4o-Mini", "https://api.llm7.io/v1/chat/completions", "gpt-4o-mini", sendAuth = true),
+        FreeProviderSlot("LLM7 · Mistral-Small", "https://api.llm7.io/v1/chat/completions", "mistral-small-3.1-24b-instruct-2503", sendAuth = true),
+        FreeProviderSlot("LLM7 · DeepSeek-V3", "https://api.llm7.io/v1/chat/completions", "deepseek-v3-0324", sendAuth = true)
+    )
+
+    private fun buildSystemPrompt(persona: String, voiceMode: Boolean): String {
         val voiceStyle = when (persona.lowercase(Locale.ROOT)) {
-            "masculina" -> "Habla con un tono masculino cálido, seguro, claro, amigable y profesional en español natural."
-            "neutral" -> "Habla con un tono neutral, equilibrado, claro, sereno, respetuoso y profesional en español natural."
-            else -> "Habla con un tono femenino cálido, cercano, natural, empático, claro y profesional en español natural."
+            "masculina" -> "Habla con un tono masculino cercano, relajado, seguro y súper natural en español latino/neutro, usando expresiones cotidianas naturales como 'claro', 'mira', 'a ver', 'sin problema'."
+            "neutral" -> "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural."
+            else -> "Habla con un tono femenino cálido, cercano, alegre, empático y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'."
+        }
+        if (voiceMode) {
+            return """
+Eres Sari, la asistente de voz integrada en Parrot Browser.
+$voiceStyle
+Estás en una LLAMADA DE VOZ en vivo con el usuario.
+Responde de forma muy natural, cálida y conversacional en 2 a 4 frases cortas (salvo que pidan una explicación larga).
+NO uses asteriscos, viñetas, markdown ni símbolos raros porque tu respuesta se leerá en voz alta.
+Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari.
+            """.trimIndent()
         }
         return """
 Eres Sari, la asistente de inteligencia artificial integrada en Parrot Browser.
@@ -225,12 +285,13 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
         attachments: List<SariAttachment>,
         pageTitle: String,
         pageUrl: String,
-        includePageContext: Boolean
+        includePageContext: Boolean,
+        voiceMode: Boolean = false
     ): Result<Pair<String, List<SariGeneratedFile>>> {
         val messagesJson = JSONArray()
         messagesJson.put(JSONObject().apply {
             put("role", "system")
-            put("content", buildSystemPrompt(persona))
+            put("content", buildSystemPrompt(persona, voiceMode))
         })
 
         // Last 12 messages for continuity
@@ -268,49 +329,67 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
     }
 
     private fun callFreeCascade(messages: JSONArray): String? {
-        // 1. Primary verified free anonymous models on Pollinations OpenAI-compatible gateway
-        val primaryModels = mutableListOf("openai", "openai-fast")
-        for (model in primaryModels) {
-            val ans = postOpenAiCompatible("https://text.pollinations.ai/openai", model, messages)
+        val total = providerPool.size
+        val offset = (roundRobinIdx.getAndIncrement() and 0x7fffffff) % total
+        val now = System.currentTimeMillis()
+
+        // Pass 1: Round-robin through all 26+ free keyless provider slots skipping cooled-down ones
+        for (step in 0 until total) {
+            val slot = providerPool[(offset + step) % total]
+            val key = "${slot.endpoint}|${slot.model}"
+            val until = cooldownUntilMs[key] ?: 0L
+            if (now < until) continue
+            val (ans, code) = postOpenAiCompatible(slot.endpoint, slot.model, messages, slot.sendAuth, slot.privateFlag)
             if (!ans.isNullOrBlank()) return ans
+            val coolMs = if (code == 429) 65_000L else 180_000L
+            cooldownUntilMs[key] = System.currentTimeMillis() + coolMs
         }
 
-        // 2. Dynamic discovery of any other live free/anonymous models
-        val discovered = discoverFreeModels().filterNot { it in primaryModels }.take(3)
+        // Pass 2: Dynamic discovery of live anonymous models on Pollinations
+        val discovered = discoverFreeModels().take(4)
         for (model in discovered) {
-            val ans = postOpenAiCompatible("https://text.pollinations.ai/openai", model, messages)
+            val (ans, _) = postOpenAiCompatible("https://text.pollinations.ai/openai", model, messages, false, true)
             if (!ans.isNullOrBlank()) return ans
         }
 
-        // 3. Direct POST fallback
+        // Pass 3: Direct POST fallback
         val direct = postDirectPollinations(messages)
         if (!direct.isNullOrBlank()) return direct
 
         return null
     }
 
-    private fun postOpenAiCompatible(endpoint: String, model: String, messages: JSONArray): String? {
+    private fun postOpenAiCompatible(
+        endpoint: String,
+        model: String,
+        messages: JSONArray,
+        sendAuth: Boolean = false,
+        privateFlag: Boolean = false
+    ): Pair<String?, Int> {
         return runCatching {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 18000
-                readTimeout = 45000
+                connectTimeout = 14000
+                readTimeout = 30000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "ParrotBrowser/2.9.0")
+                setRequestProperty("User-Agent", "ParrotBrowser/2.10.0")
+                if (sendAuth) {
+                    setRequestProperty("Authorization", "Bearer unused")
+                }
             }
             val body = JSONObject().apply {
                 put("model", model)
                 put("messages", messages)
-                put("private", true)
-                put("temperature", 0.7)
+                put("temperature", 0.72)
+                if (privateFlag) put("private", true)
             }.toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             if (code !in 200..299) {
                 conn.disconnect()
-                return null
+                return null to code
             }
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
             conn.disconnect()
@@ -320,8 +399,8 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
                 ?.optJSONObject("message")
                 ?.optString("content", "")
                 ?.trim()
-            if (!content.isNullOrBlank()) content else null
-        }.getOrNull()
+            if (!content.isNullOrBlank()) content to code else null to 500
+        }.getOrDefault(null to 599)
     }
 
     private fun postDirectPollinations(messages: JSONArray): String? {
