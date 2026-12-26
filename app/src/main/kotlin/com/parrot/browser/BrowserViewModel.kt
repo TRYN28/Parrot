@@ -27,6 +27,9 @@ import java.util.Locale
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -165,13 +168,15 @@ data class BrowserUiState(
     val sariActiveThreadId: String = "",
     val sariAttachments: List<SariAttachment> = emptyList(),
     val sariLoading: Boolean = false,
-    val sariStatus: String = "26+ motores gratuitos listos",
+    val sariStatus: String = "En línea",
     val sariPersona: String = "femenina",
     val sariCallActive: Boolean = false,
     val sariCallSubtitle: String = "Escuchándote... habla con naturalidad",
     val sariMicActive: Boolean = false,
     val sariVoiceRms: Float = 0f,
-    val sariPartialTranscript: String = ""
+    val sariPartialTranscript: String = "",
+    val sariCameraPreview: ImageBitmap? = null,
+    val sariCameraDataUrl: String? = null
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -211,6 +216,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var rewardsJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var sariMediaPlayer: MediaPlayer? = null
     private var sariSpeechRecognizer: SpeechRecognizer? = null
     private var sariAutoSendVoice: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -4209,7 +4215,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 sariMessages = emptyList(),
                 sariAttachments = emptyList(),
                 sariLoading = false,
-                sariStatus = "26+ motores gratuitos listos"
+                sariStatus = "En línea"
             )
         }
     }
@@ -4222,7 +4228,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 sariActiveThreadId = found.id,
                 sariMessages = found.messages,
                 sariLoading = false,
-                sariStatus = "26+ motores gratuitos listos"
+                sariStatus = "En línea"
+            )
+        }
+    }
+
+    fun setSariCameraFrame(bmp: Bitmap?) {
+        if (bmp == null) {
+            _uiState.update { it.copy(sariCameraPreview = null, sariCameraDataUrl = null) }
+            return
+        }
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        _uiState.update {
+            it.copy(
+                sariCameraPreview = bmp.asImageBitmap(),
+                sariCameraDataUrl = "data:image/jpeg;base64,$b64"
             )
         }
     }
@@ -4308,6 +4330,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val historySnapshot = snap.sariMessages
         val persona = snap.sariPersona
         val voiceMode = autoSpeakOnFinish || snap.sariCallActive
+        val camDataUrl = snap.sariCameraDataUrl
 
         viewModelScope.launch(Dispatchers.IO) {
             val result = SariAiEngine.sendChat(
@@ -4319,7 +4342,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 pageTitle = activeTab.title,
                 pageUrl = activeTab.url,
                 includePageContext = includePageContext,
-                voiceMode = voiceMode
+                voiceMode = voiceMode,
+                cameraImageDataUrl = camDataUrl
             )
             result.onSuccess { (reply, files) ->
                 val assistantMsg = SariChatMessage(
@@ -4332,7 +4356,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         sariMessages = updatedMsgs,
                         sariLoading = false,
-                        sariStatus = if (files.isNotEmpty()) "${files.size} documento(s) listo(s)" else "26+ motores gratuitos listos",
+                        sariStatus = if (files.isNotEmpty()) "${files.size} archivo(s) listo(s)" else "En línea",
                         sariCallSubtitle = if (it.sariCallActive) reply.take(200) else it.sariCallSubtitle
                     )
                 }
@@ -4518,6 +4542,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun stopSariSpeech() {
+        runCatching { sariMediaPlayer?.stop(); sariMediaPlayer?.release(); sariMediaPlayer = null }
         runCatching { tts?.stop() }
     }
 
@@ -4527,37 +4552,78 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             .replace(Regex("[*_#`~]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .take(1600)
-        if (clean.isBlank()) return
+            .take(1400)
+        if (clean.isBlank()) {
+            onDone?.invoke()
+            return
+        }
+        stopSariSpeech()
         val app = getApplication<Application>()
         val persona = _uiState.value.sariPersona
+
+        // Primary: Studio-quality Amazon Polly Neural MP3 (Mia / Miguel / Lupe) — 100% natural, non-robotic!
+        viewModelScope.launch(Dispatchers.IO) {
+            val mp3File = SariAiEngine.synthesizeVoiceMp3(app, clean, persona)
+            if (mp3File != null && mp3File.exists()) {
+                mainHandler.post {
+                    runCatching {
+                        val mp = MediaPlayer().apply {
+                            setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            setDataSource(mp3File.absolutePath)
+                            setOnCompletionListener { player ->
+                                runCatching { player.release() }
+                                if (sariMediaPlayer == player) sariMediaPlayer = null
+                                onDone?.invoke()
+                            }
+                            setOnErrorListener { player, _, _ ->
+                                runCatching { player.release() }
+                                if (sariMediaPlayer == player) sariMediaPlayer = null
+                                speakSariSystemFallback(clean, persona, onDone)
+                                true
+                            }
+                            prepare()
+                            start()
+                        }
+                        sariMediaPlayer = mp
+                    }.onFailure {
+                        speakSariSystemFallback(clean, persona, onDone)
+                    }
+                }
+            } else {
+                mainHandler.post { speakSariSystemFallback(clean, persona, onDone) }
+            }
+        }
+    }
+
+    private fun speakSariSystemFallback(clean: String, persona: String, onDone: (() -> Unit)?) {
+        val app = getApplication<Application>()
         val doSpeak: (TextToSpeech) -> Unit = { engine ->
             runCatching {
                 val esLocale = Locale("es", "MX")
                 engine.language = esLocale
                 val voices = engine.voices?.filter { it.locale.language.equals("es", ignoreCase = true) }.orEmpty()
-                val preferred = when (persona) {
-                    "masculina" -> voices.firstOrNull { v ->
-                        val n = v.name.lowercase(Locale.ROOT)
-                        (n.contains("male") || n.contains("esd") || n.contains("esf") || n.contains("jorge") || n.contains("alvaro")) && !v.isNetworkConnectionRequired
-                    } ?: voices.firstOrNull { it.name.lowercase(Locale.ROOT).contains("male") }
-                    "neutral" -> voices.firstOrNull { v -> !v.isNetworkConnectionRequired && v.quality >= android.speech.tts.Voice.QUALITY_HIGH }
-                    else -> voices.firstOrNull { v ->
-                        val n = v.name.lowercase(Locale.ROOT)
-                        (n.contains("female") || n.contains("esa") || n.contains("esc") || n.contains("dalia") || n.contains("elvira")) && !v.isNetworkConnectionRequired
-                    } ?: voices.firstOrNull { it.name.lowercase(Locale.ROOT).contains("female") }
-                } ?: voices.maxByOrNull { it.quality }
-                if (preferred != null) {
-                    engine.voice = preferred
+                // Prefer HIGHEST quality Google Neural Network voices instead of robotic local voices!
+                val sorted = voices.sortedByDescending { v ->
+                    (if (v.name.lowercase(Locale.ROOT).contains("network")) 500 else 0) + v.quality
                 }
-                engine.setPitch(
-                    when (persona) {
-                        "masculina" -> 0.88f
-                        "neutral" -> 1.0f
-                        else -> 1.06f
+                val preferred = when (persona) {
+                    "masculina" -> sorted.firstOrNull { v ->
+                        val n = v.name.lowercase(Locale.ROOT)
+                        n.contains("male") || n.contains("esd") || n.contains("esf") || n.contains("jorge") || n.contains("alvaro")
                     }
-                )
-                engine.setSpeechRate(1.03f)
+                    else -> sorted.firstOrNull { v ->
+                        val n = v.name.lowercase(Locale.ROOT)
+                        n.contains("female") || n.contains("esa") || n.contains("esc") || n.contains("sfb") || n.contains("dalia")
+                    }
+                } ?: sorted.firstOrNull()
+                if (preferred != null) engine.voice = preferred
+                engine.setPitch(when (persona) { "masculina" -> 0.92f; "neutral" -> 1.0f; else -> 1.03f })
+                engine.setSpeechRate(1.02f)
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) { onDone?.invoke() }

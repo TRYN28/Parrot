@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -94,6 +95,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -189,7 +192,7 @@ fun ParrotBrowserScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF171819))
-            .let { if (state.isInPipMode) it else it.statusBarsPadding().navigationBarsPadding() }
+            .let { if (state.isInPipMode) it else it.statusBarsPadding().navigationBarsPadding().imePadding() }
             .background(colors.bg)
     ) {
         if (!state.isInPipMode && !state.isFullscreenMode) {
@@ -6918,6 +6921,28 @@ private fun SariAiOverlay(
         }
     }
 
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) {
+            viewModel.setSariCameraFrame(bmp)
+            if (state.sariCallActive) {
+                viewModel.sendSariMessage("Mira lo que te muestro con la cámara y descríbemelo o ayúdame con esto.", includePageContext = false, autoSpeakOnFinish = true)
+            }
+        }
+    }
+
+    val camPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) cameraLauncher.launch(null)
+    }
+
+    fun openSariCamera() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) cameraLauncher.launch(null) else camPermLauncher.launch(Manifest.permission.CAMERA)
+    }
+
     val micPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -6993,20 +7018,47 @@ private fun SariAiOverlay(
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(164.dp)
-                            .scale(rmsScale)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(Color(0xFFE9D5FF), Color(0xFFA855F7), Color(0xFF581C87))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SariLogoBadge(sizeDp = 86)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    if (state.sariCameraPreview != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(220.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color.Black)
+                        ) {
+                            Image(
+                                bitmap = state.sariCameraPreview,
+                                contentDescription = "Vista cámara Sari",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xAA000000))
+                                    .clickable { viewModel.setSariCameraFrame(null) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("✕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(164.dp)
+                                .scale(rmsScale)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(Color(0xFFE9D5FF), Color(0xFFA855F7), Color(0xFF581C87))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SariLogoBadge(sizeDp = 86)
+                        }
                     }
                     Text(
                         text = state.sariCallSubtitle,
@@ -7018,30 +7070,40 @@ private fun SariAiOverlay(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(if (state.sariCameraPreview != null) sariPurple else bgPill)
+                            .clickable { openSariCamera() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SariCameraIcon(tint = if (state.sariCameraPreview != null) Color.White else txtMain)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
                             .clip(CircleShape)
                             .background(if (state.sariMicActive) sariPurple else bgPill)
                             .clickable { viewModel.startSariVoiceListening(autoSend = true) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (state.sariMicActive) "●" else "Voz", color = if (state.sariMicActive) Color.White else txtMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        SariMicIcon(tint = if (state.sariMicActive) Color.White else txtMain)
                     }
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(54.dp)
                             .clip(CircleShape)
                             .background(bgPill)
                             .clickable { viewModel.stopSariSpeech() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Mute", color = txtMain, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Mute", color = txtMain, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(58.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFEF4444))
                             .clickable { viewModel.setSariCallActive(false) },
@@ -7334,52 +7396,65 @@ private fun SariAiOverlay(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .clickable { filePicker.launch(arrayOf("*/*")) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("+", color = txtMain, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+                                SariPlusIcon(tint = txtMain)
                             }
                             Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.sariCameraPreview != null) sariPurpleSoft else Color.Transparent)
+                                    .clickable { openSariCamera() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                SariCameraIcon(tint = if (state.sariCameraPreview != null) sariPurple else txtSub)
+                            }
+                            Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (includePage) sariPurpleSoft else Color.Transparent)
                                     .clickable { includePage = !includePage }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                SariGlobeIcon(tint = if (includePage) Color(0xFFC084FC) else txtSub)
                                 Text(
-                                    if (includePage) "Web: Sí" else "Web",
+                                    "Web",
                                     color = if (includePage) Color(0xFFC084FC) else txtSub,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (state.sariMicActive) sariPurpleSoft else Color.Transparent)
                                     .clickable { ensureMicAndRun("dictate") },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Mic", color = if (state.sariMicActive) sariPurple else txtMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                SariMicIcon(tint = if (state.sariMicActive) sariPurple else txtMain)
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (isDark) Color.White else Color(0xFF0D0D0D))
                                     .clickable { ensureMicAndRun("call") },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("||| ", color = if (isDark) Color(0xFF0D0D0D) else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                SariWaveIcon(tint = if (isDark) Color(0xFF0D0D0D) else Color.White)
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (state.sariLoading) bgMain else sariPurple)
                                     .clickable(enabled = !state.sariLoading) {
@@ -7389,7 +7464,7 @@ private fun SariAiOverlay(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("↑", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                                SariSendArrowIcon(tint = Color.White)
                             }
                         }
                     }
@@ -7489,5 +7564,102 @@ private fun SariAiOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SariPlusIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val sw = 2.dp.toPx()
+        drawLine(tint, Offset(size.width / 2f, size.height * 0.18f), Offset(size.width / 2f, size.height * 0.82f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(size.width * 0.18f, size.height / 2f), Offset(size.width * 0.82f, size.height / 2f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SariMicIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val sw = 1.8.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.34f, h * 0.12f),
+            size = androidx.compose.ui.geometry.Size(w * 0.32f, h * 0.44f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.16f, w * 0.16f),
+            style = Stroke(width = sw)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.20f, h * 0.28f),
+            size = androidx.compose.ui.geometry.Size(w * 0.60f, h * 0.44f),
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        drawLine(tint, Offset(w * 0.50f, h * 0.72f), Offset(w * 0.50f, h * 0.88f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.34f, h * 0.88f), Offset(w * 0.66f, h * 0.88f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SariWaveIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val sw = 2.1.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val heights = listOf(0.32f, 0.62f, 0.84f, 0.56f, 0.32f)
+        heights.forEachIndexed { idx, frac ->
+            val x = w * (0.16f + idx * 0.17f)
+            val half = h * frac / 2f
+            drawLine(tint, Offset(x, h / 2f - half), Offset(x, h / 2f + half), strokeWidth = sw, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun SariSendArrowIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(17.dp)) {
+        val sw = 2.2.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawLine(tint, Offset(w * 0.50f, h * 0.80f), Offset(w * 0.50f, h * 0.22f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.24f, h * 0.46f), Offset(w * 0.50f, h * 0.20f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.76f, h * 0.46f), Offset(w * 0.50f, h * 0.20f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SariGlobeIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(15.dp)) {
+        val sw = 1.5.dp.toPx()
+        val r = size.minDimension * 0.42f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(tint, radius = r, center = c, style = Stroke(width = sw))
+        drawLine(tint, Offset(c.x - r, c.y), Offset(c.x + r, c.y), strokeWidth = sw)
+        drawOval(
+            color = tint,
+            topLeft = Offset(c.x - r * 0.48f, c.y - r),
+            size = androidx.compose.ui.geometry.Size(r * 0.96f, r * 2f),
+            style = Stroke(width = sw)
+        )
+    }
+}
+
+@Composable
+private fun SariCameraIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val sw = 1.7.dp.toPx()
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.10f, h * 0.26f),
+            size = androidx.compose.ui.geometry.Size(w * 0.80f, h * 0.56f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+            style = Stroke(width = sw)
+        )
+        drawCircle(tint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.54f), style = Stroke(width = sw))
     }
 }

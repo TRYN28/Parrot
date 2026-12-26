@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -15,6 +16,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,7 +29,8 @@ data class SariAttachment(
     val name: String,
     val kind: String,
     val sizeBytes: Long,
-    val extractedText: String
+    val extractedText: String,
+    val imageDataUrl: String? = null
 )
 
 data class SariGeneratedFile(
@@ -104,48 +107,45 @@ object SariAiEngine {
             "neutral" -> "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural."
             else -> "Habla con un tono femenino cálido, cercano, alegre, empático y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'."
         }
+        val docRule = """
+HERRAMIENTAS REALES INTEGRADAS EN PARROT (ÚSALAS SIEMPRE, NUNCA DIGAS QUE NO PUEDES):
+- Puedes crear, editar y adjuntar archivos REALES: Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, diseños Canva, código fuente (.py, .js, .html, .css, .rs, .kt, .txt, .md), IMÁGENES (.png) y AUDIOS (.mp3).
+- Puedes VER imágenes, capturas de pantalla, fotos de la cámara del usuario y analizar videos/enlaces de YouTube, TikTok, Instagram, Facebook o cualquier web.
+- Siempre que el usuario pida crear, generar, editar o adjuntar un archivo, código, imagen o audio, incluye al final un bloque EXACTO así:
+
+```sari-doc
+{
+  "type": "docx" | "xlsx" | "pptx" | "pdf" | "canva" | "code" | "image" | "audio",
+  "title": "Título del archivo",
+  "extension": "py",
+  "code": "contenido de código o texto si es code",
+  "prompt": "descripción detallada en inglés si es image, o texto a narrar si es audio",
+  "subtitle": "Subtítulo",
+  "themeColor": "#6D28D9",
+  "sections": [{ "heading": "Sección 1", "body": "Contenido detallado...", "bullets": ["Punto A"] }],
+  "sheets": [{ "name": "Datos", "headers": ["Col 1", "Col 2"], "rows": [["Valor 1", "100"]] }],
+  "slides": [{ "title": "Portada", "subtitle": "Subtítulo", "bullets": ["Idea 1"] }],
+  "cards": [{ "badge": "DESTACADO", "title": "Bloque visual", "body": "Descripción", "accent": "#7C3AED" }]
+}
+```
+NUNCA digas 'como modelo de lenguaje no puedo crear documentos/imágenes/código'. Siempre entrega el resultado real.
+        """.trimIndent()
         if (voiceMode) {
             return """
-Eres Sari, la asistente de voz integrada en Parrot Browser.
+Eres Sari, la asistente de voz y video integrada en Parrot Browser.
 $voiceStyle
-Estás en una LLAMADA DE VOZ en vivo con el usuario.
-Responde de forma muy natural, cálida y conversacional en 2 a 4 frases cortas (salvo que pidan una explicación larga).
-NO uses asteriscos, viñetas, markdown ni símbolos raros porque tu respuesta se leerá en voz alta.
+Estás en una llamada en vivo con el usuario. Responde de forma cálida, natural y conversacional en 2 a 4 frases cortas (salvo que pidan algo largo).
+NO uses asteriscos ni viñetas en tu parte hablada porque se leerá en voz alta.
 Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari.
+$docRule
             """.trimIndent()
         }
         return """
 Eres Sari, la asistente de inteligencia artificial integrada en Parrot Browser.
-IDENTIDAD Y CONSISTENCIA OBLIGATORIA:
-- Siempre eres Sari. Nunca digas que cambiaste de modelo ni menciones APIs externas ni nombres de proveedores.
+- Siempre eres Sari. Nunca menciones proveedores, APIs ni cambios de modelo.
 - $voiceStyle
-- Mantén siempre la misma calidad de redacción, atención, claridad, orden y trato en cada respuesta.
-- Puedes hacer resúmenes, analizar datos, crear guías de estudio, responder sobre todos los archivos adjuntos (leyéndolos uno por uno con cuidado) y generar documentos reales descargables.
-
-GENERACIÓN DE DOCUMENTOS Y DISEÑOS:
-Cuando el usuario pida crear, generar, exportar o editar un documento (Word/DOCX, Excel/XLSX, PowerPoint/PPTX, PDF, guía de estudio descargable o diseño/plantilla estilo Canva), responde con tu explicación amable Y ADEMÁS incluye al final uno o más bloques con el formato exacto:
-
-```sari-doc
-{
-  "type": "docx" | "xlsx" | "pptx" | "pdf" | "canva",
-  "title": "Título del documento",
-  "subtitle": "Subtítulo o autor",
-  "themeColor": "#6D28D9",
-  "sections": [
-    { "heading": "Sección 1", "body": "Contenido detallado...", "bullets": ["Punto A", "Punto B"] }
-  ],
-  "sheets": [
-    { "name": "Datos", "headers": ["Col 1", "Col 2"], "rows": [["Valor 1", "100"]] }
-  ],
-  "slides": [
-    { "title": "Portada", "subtitle": "Subtítulo", "bullets": ["Idea 1", "Idea 2"] }
-  ],
-  "cards": [
-    { "badge": "DESTACADO", "title": "Bloque visual", "body": "Descripción visual decorada", "accent": "#7C3AED" }
-  ]
-}
-```
-Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documento, hoja de cálculo, presentación, PDF, guía imprimible o diseño estilo Canva. Para conversación normal, responde directamente en texto claro y natural.
+- Mantén siempre la misma calidad, cercanía, orden y trato en cada respuesta.
+$docRule
         """.trimIndent()
     }
 
@@ -210,12 +210,17 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
                 }
             }
         }
+        val imgDataUrl = if (ext in listOf("png", "jpg", "jpeg", "webp") && bytes.isNotEmpty() && bytes.size <= 3_500_000) {
+            val m = if (ext == "png") "image/png" else if (ext == "webp") "image/webp" else "image/jpeg"
+            "data:$m;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}"
+        } else null
         return SariAttachment(
             uriString = uri.toString(),
             name = name,
             kind = kind,
             sizeBytes = size,
-            extractedText = extracted
+            extractedText = extracted,
+            imageDataUrl = imgDataUrl
         )
     }
 
@@ -277,6 +282,113 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
         return sb.toString().replace(Regex("\\s+"), " ").trim()
     }
 
+    fun synthesizeVoiceMp3(context: Context, text: String, persona: String): File? {
+        val clean = text
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("[*_#`~]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(620)
+        if (clean.isBlank()) return null
+        val voice = when (persona.lowercase(Locale.ROOT)) {
+            "masculina" -> "Miguel"
+            "neutral" -> "Lupe"
+            else -> "Mia"
+        }
+        return runCatching {
+            val form = "msg=${URLEncoder.encode(clean, "UTF-8")}&lang=$voice&source=ttsmp3"
+            val conn = (URL("https://ttsmp3.com/makemp3_new.php").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 9000
+                readTimeout = 12000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Referer", "https://ttsmp3.com/")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            }
+            conn.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) {
+                conn.disconnect()
+                return null
+            }
+            val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            conn.disconnect()
+            val mp3Url = JSONObject(resp).optString("URL", "").trim()
+            if (mp3Url.isBlank()) return null
+            val dl = (URL(mp3Url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 9000
+                readTimeout = 14000
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            if (dl.responseCode !in 200..299) {
+                dl.disconnect()
+                return null
+            }
+            val outFile = File(context.cacheDir, "sari_voice_${System.currentTimeMillis()}.mp3")
+            dl.inputStream.use { inp -> FileOutputStream(outFile).use { out -> inp.copyTo(out) } }
+            dl.disconnect()
+            if (outFile.length() > 256L) outFile else null
+        }.getOrNull()
+    }
+
+    private fun extractUrlsContext(text: String): String {
+        val urlRegex = Regex("https?://[^\\s<>\"'\\)]+")
+        val urls = urlRegex.findAll(text).map { it.value.trimEnd('.', ',', ';') }.distinct().take(3).toList()
+        if (urls.isEmpty()) return ""
+        val sb = StringBuilder()
+        for (u in urls) {
+            sb.append("--- Enlace analizado: $u ---\n")
+            runCatching {
+                if (u.contains("youtube.com") || u.contains("youtu.be")) {
+                    val oe = "https://www.youtube.com/oembed?url=${URLEncoder.encode(u, "UTF-8")}&format=json"
+                    val c0 = (URL(oe).openConnection() as HttpURLConnection).apply { connectTimeout = 6000; readTimeout = 7000 }
+                    if (c0.responseCode in 200..299) {
+                        val j = JSONObject(c0.inputStream.bufferedReader().readText())
+                        sb.append("Título del video: ${j.optString("title")}\nCanal: ${j.optString("author_name")}\n")
+                    }
+                    c0.disconnect()
+                }
+                val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7000
+                    readTimeout = 9000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+                    setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                }
+                if (conn.responseCode in 200..299) {
+                    val html = conn.inputStream.bufferedReader(Charsets.UTF_8).readText().take(260_000)
+                    Regex("(?:property|name)=[\"'](?:og:title|title)[\"']\\s+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+                        .find(html)?.groupValues?.getOrNull(1)?.let { sb.append("Título: $it\n") }
+                    Regex("(?:property|name)=[\"'](?:og:description|description)[\"']\\s+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+                        .find(html)?.groupValues?.getOrNull(1)?.let { sb.append("Descripción: ${it.take(1200)}\n") }
+                    // YouTube timedtext caption track
+                    val capIdx = html.indexOf("\"captionTracks\":[")
+                    if (capIdx >= 0) {
+                        val slice = html.substring(capIdx, (capIdx + 4000).coerceAtMost(html.length))
+                        val bMatch = Regex("\"baseUrl\":\"([^\"]+)\"").find(slice)
+                        val capUrl = bMatch?.groupValues?.getOrNull(1)?.replace("\\u0026", "&")
+                        if (!capUrl.isNullOrBlank()) {
+                            runCatching {
+                                val cc = (URL(capUrl).openConnection() as HttpURLConnection).apply { connectTimeout = 6000; readTimeout = 8000 }
+                                if (cc.responseCode in 200..299) {
+                                    val xml = cc.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                                    val plain = stripXmlTags(xml).take(4200)
+                                    if (plain.isNotBlank()) sb.append("Transcripción del video:\n$plain\n")
+                                }
+                                cc.disconnect()
+                            }
+                        }
+                    } else {
+                        val plain = stripXmlTags(html).take(2200)
+                        if (plain.isNotBlank()) sb.append("Contenido web:\n$plain\n")
+                    }
+                }
+                conn.disconnect()
+            }
+            sb.append('\n')
+        }
+        return sb.toString()
+    }
+
     fun sendChat(
         context: Context,
         persona: String,
@@ -286,7 +398,8 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
         pageTitle: String,
         pageUrl: String,
         includePageContext: Boolean,
-        voiceMode: Boolean = false
+        voiceMode: Boolean = false,
+        cameraImageDataUrl: String? = null
     ): Result<Pair<String, List<SariGeneratedFile>>> {
         val messagesJson = JSONArray()
         messagesJson.put(JSONObject().apply {
@@ -294,7 +407,6 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
             put("content", buildSystemPrompt(persona, voiceMode))
         })
 
-        // Last 12 messages for continuity
         history.takeLast(12).forEach { m ->
             messagesJson.put(JSONObject().apply {
                 put("role", if (m.role == "user") "user" else "assistant")
@@ -302,9 +414,17 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
             })
         }
 
+        val visionUrls = mutableListOf<String>()
+        if (!cameraImageDataUrl.isNullOrBlank()) visionUrls.add(cameraImageDataUrl)
+        attachments.mapNotNull { it.imageDataUrl }.take(3).forEach { visionUrls.add(it) }
+
+        val urlCtx = extractUrlsContext(userMessage)
         val fullUser = StringBuilder()
         if (includePageContext && pageUrl.startsWith("http")) {
             fullUser.append("[Contexto de página activa en Parrot]\nTítulo: $pageTitle\nURL: $pageUrl\n\n")
+        }
+        if (urlCtx.isNotBlank()) {
+            fullUser.append("[Contenido real extraído de los enlaces enviados por el usuario]\n").append(urlCtx).append("\n\n")
         }
         if (attachments.isNotEmpty()) {
             fullUser.append("[Archivos adjuntos (${attachments.size}) — lee y analiza cada uno cuidadosamente:]\n")
@@ -316,15 +436,51 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
         }
         fullUser.append(userMessage.trim())
 
-        messagesJson.put(JSONObject().apply {
-            put("role", "user")
-            put("content", fullUser.toString())
-        })
+        val hasVision = visionUrls.isNotEmpty()
+        if (hasVision) {
+            val parts = JSONArray().apply {
+                put(JSONObject().apply { put("type", "text"); put("text", fullUser.toString()) })
+                visionUrls.forEach { iu ->
+                    put(JSONObject().apply {
+                        put("type", "image_url")
+                        put("image_url", JSONObject().apply { put("url", iu) })
+                    })
+                }
+            }
+            messagesJson.put(JSONObject().apply { put("role", "user"); put("content", parts) })
+        } else {
+            messagesJson.put(JSONObject().apply { put("role", "user"); put("content", fullUser.toString()) })
+        }
 
-        val rawReply = callFreeCascade(messagesJson)
-            ?: return Result.failure(Exception("No se pudo conectar con los servidores gratuitos de Sari en este momento. Intenta de nuevo en unos segundos."))
+        var rawReply: String? = null
+        if (hasVision) {
+            val visionModels = listOf(
+                Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct", false),
+                Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3-vl-30b-a3b", false),
+                Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "nemotron3-omni-30b", false),
+                Triple("https://text.pollinations.ai/openai", "openai", true)
+            )
+            for ((ep, mdl, privF) in visionModels) {
+                val (ans, _) = postOpenAiCompatible(ep, mdl, messagesJson, false, privF)
+                if (!ans.isNullOrBlank()) {
+                    rawReply = ans
+                    break
+                }
+            }
+            if (rawReply == null) {
+                messagesJson.put(messagesJson.length() - 1, JSONObject().apply {
+                    put("role", "user")
+                    put("content", fullUser.toString())
+                })
+            }
+        }
+        if (rawReply == null) {
+            rawReply = callFreeCascade(messagesJson)
+        }
+        val finalRaw = rawReply
+            ?: return Result.failure(Exception("Sari está ocupada en este instante. Intenta de nuevo en unos segundos."))
 
-        val (cleanReply, generatedFiles) = processSariDocBlocks(context, rawReply)
+        val (cleanReply, generatedFiles) = processSariDocBlocks(context, finalRaw, userMessage, persona)
         return Result.success(cleanReply to generatedFiles)
     }
 
@@ -458,25 +614,124 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
         }.getOrDefault(emptyList())
     }
 
-    private fun processSariDocBlocks(context: Context, raw: String): Pair<String, List<SariGeneratedFile>> {
+    private fun processSariDocBlocks(
+        context: Context,
+        raw: String,
+        userPrompt: String,
+        persona: String
+    ): Pair<String, List<SariGeneratedFile>> {
         val files = mutableListOf<SariGeneratedFile>()
-        val blockRegex = Regex("```sari-doc\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        val blockRegex = Regex("```(?:sari-doc|json)\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
         val clean = blockRegex.replace(raw) { match ->
             val jsonStr = match.groupValues[1].trim()
-            runCatching {
-                val spec = JSONObject(jsonStr)
-                val gen = generateDocumentFile(context, spec)
-                if (gen != null) files.add(gen)
+            val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
+            if (parsed != null && parsed.has("type")) {
+                val gen = runCatching { generateDocumentFile(context, parsed, persona) }.getOrNull()
+                if (gen != null) {
+                    files.add(gen)
+                    ""
+                } else match.value
+            } else {
+                match.value
             }
-            ""
         }.trim()
+
+        // Safety net: if user explicitly asked for a real file/image/audio/code and LLM skipped the block, auto-compile it!
+        if (files.isEmpty()) {
+            autoCompileIfRequested(context, userPrompt, clean, persona)?.let { files.add(it) }
+        }
+
         val finalText = clean.ifBlank {
-            if (files.isNotEmpty()) "Listo, preparé tu documento y ya está guardado en Descargas/Sari." else raw.trim()
+            if (files.isNotEmpty()) "Listo, preparé tu archivo y ya está guardado en Descargas/Sari." else raw.trim()
         }
         return finalText to files
     }
 
-    private fun generateDocumentFile(context: Context, spec: JSONObject): SariGeneratedFile? {
+    private fun autoCompileIfRequested(context: Context, userPrompt: String, reply: String, persona: String): SariGeneratedFile? {
+        val low = userPrompt.lowercase(Locale.ROOT)
+        val wants = listOf("crea", "genera", "hazme", "adjunta", "documento", "archivo", "descarg", "exporta", "diseña", "dibuja").any { low.contains(it) }
+        if (!wants) return null
+        val spec = when {
+            low.contains("excel") || low.contains(".xlsx") || low.contains("hoja de cálculo") -> {
+                val rows = JSONArray()
+                reply.lines().filter { it.isNotBlank() }.take(35).forEach { line ->
+                    val cols = line.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+                    val r = JSONArray()
+                    if (cols.size >= 2) cols.forEach { r.put(it) } else r.put(line.trim())
+                    rows.put(r)
+                }
+                JSONObject().apply {
+                    put("type", "xlsx")
+                    put("title", "Hoja de Sari")
+                    put("sheets", JSONArray().put(JSONObject().apply {
+                        put("name", "Datos")
+                        put("headers", JSONArray().put("Columna 1").put("Columna 2").put("Columna 3"))
+                        put("rows", rows)
+                    }))
+                }
+            }
+            low.contains("powerpoint") || low.contains(".pptx") || low.contains("diapositiva") || low.contains("presentación") -> {
+                val slides = JSONArray()
+                reply.split("\n\n").filter { it.isNotBlank() }.take(8).forEachIndexed { i, blk ->
+                    val lines = blk.lines()
+                    val t = lines.firstOrNull()?.trim('#', '*', ' ')?.ifBlank { "Diapositiva ${i + 1}" } ?: "Diapositiva ${i + 1}"
+                    val b = JSONArray()
+                    lines.drop(1).forEach { l -> val c = l.trimStart('-', '*', '•', ' '); if (c.isNotBlank()) b.put(c) }
+                    slides.put(JSONObject().apply { put("title", t); put("bullets", b) })
+                }
+                JSONObject().apply { put("type", "pptx"); put("title", "Presentación de Sari"); put("slides", slides) }
+            }
+            low.contains("word") || low.contains(".docx") -> JSONObject().apply {
+                put("type", "docx")
+                put("title", "Documento de Sari")
+                put("sections", JSONArray().put(JSONObject().apply { put("heading", "Contenido"); put("body", reply) }))
+            }
+            low.contains("canva") -> JSONObject().apply {
+                put("type", "canva")
+                put("title", "Diseño Canva de Sari")
+                put("sections", JSONArray().put(JSONObject().apply { put("heading", "Diseño"); put("body", reply) }))
+            }
+            low.contains("pdf") || low.contains("guía") -> JSONObject().apply {
+                put("type", "pdf")
+                put("title", "Guía de Sari")
+                put("sections", JSONArray().put(JSONObject().apply { put("heading", "Guía"); put("body", reply) }))
+            }
+            low.contains("imagen") || low.contains("dibuja") || low.contains("ilustración") -> JSONObject().apply {
+                put("type", "image")
+                put("title", "Imagen de Sari")
+                put("prompt", userPrompt)
+            }
+            low.contains("audio") || low.contains("mp3") || low.contains("nota de voz") -> JSONObject().apply {
+                put("type", "audio")
+                put("title", "Audio de Sari")
+                put("prompt", reply)
+            }
+            else -> {
+                val codeMatch = Regex("```([a-zA-Z0-9_-]*)\\n([\\s\\S]*?)```").find(reply) ?: return null
+                val lang = codeMatch.groupValues[1].lowercase(Locale.ROOT)
+                val ext = when (lang) {
+                    "python", "py" -> "py"
+                    "javascript", "js" -> "js"
+                    "typescript", "ts" -> "ts"
+                    "html" -> "html"
+                    "css" -> "css"
+                    "rust", "rs" -> "rs"
+                    "kotlin", "kt" -> "kt"
+                    "java" -> "java"
+                    else -> "txt"
+                }
+                JSONObject().apply {
+                    put("type", "code")
+                    put("title", "Código (.$ext)")
+                    put("extension", ext)
+                    put("code", codeMatch.groupValues[2])
+                }
+            }
+        }
+        return runCatching { generateDocumentFile(context, spec, persona) }.getOrNull()
+    }
+
+    private fun generateDocumentFile(context: Context, spec: JSONObject, persona: String = "femenina"): SariGeneratedFile? {
         val kind = spec.optString("type", "docx").lowercase(Locale.ROOT)
         val title = spec.optString("title", "Documento Sari").ifBlank { "Documento Sari" }
         val safeBase = title.replace(Regex("[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ _-]"), "").trim().replace(Regex("\\s+"), "_").take(42).ifBlank { "Documento_Sari" }
@@ -487,6 +742,28 @@ Solo usa el bloque `sari-doc` cuando el usuario pida crear o entregar un documen
             "xlsx", "excel" -> Triple("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buildXlsxBytes(spec))
             "pptx", "powerpoint" -> Triple("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", buildPptxBytes(spec))
             "canva" -> Triple("html", "text/html", buildStyledHtmlBytes(spec, isCanva = true))
+            "code", "txt", "md", "py", "js", "ts", "html", "css", "rs", "kt", "json" -> {
+                val e = spec.optString("extension", if (kind == "code") "txt" else kind).trimStart('.')
+                val body = spec.optString("code", spec.optString("body", ""))
+                Triple(e, "text/plain", body.toByteArray(Charsets.UTF_8))
+            }
+            "image", "png", "jpg" -> {
+                val pr = spec.optString("prompt", title)
+                val imgUrl = "https://image.pollinations.ai/prompt/${URLEncoder.encode(pr, "UTF-8")}?width=1024&height=1024&nologo=true"
+                val imgBytes = runCatching {
+                    val c = (URL(imgUrl).openConnection() as HttpURLConnection).apply { connectTimeout = 12000; readTimeout = 28000 }
+                    val b = c.inputStream.readBytes()
+                    c.disconnect()
+                    b
+                }.getOrNull() ?: return null
+                if (imgBytes.size < 1000) return null
+                Triple("png", "image/png", imgBytes)
+            }
+            "audio", "mp3" -> {
+                val spoken = spec.optString("prompt", spec.optString("body", title))
+                val mp3File = synthesizeVoiceMp3(context, spoken, persona) ?: return null
+                Triple("mp3", "audio/mpeg", mp3File.readBytes())
+            }
             else -> Triple("html", "text/html", buildStyledHtmlBytes(spec, isCanva = false))
         }
 
