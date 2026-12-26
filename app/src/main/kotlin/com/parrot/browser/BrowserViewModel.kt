@@ -2241,41 +2241,121 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun resolveDownloadContentUri(entry: DownloadEntry): Pair<Uri, String>? {
+        val ctx = getApplication<Application>()
+        val fallbackMime = entry.mimeType.ifBlank { guessMimeFromFileName(entry.fileName) }.ifBlank { "*/*" }
+
+        // 1. Try DownloadManager's own content:// URI first (works cleanly on Android 10-15 Scoped Storage)
+        if (entry.systemDownloadId > 0L) {
+            runCatching {
+                val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                val dmUri = dm.getUriForDownloadedFile(entry.systemDownloadId)
+                if (dmUri != null) {
+                    val dmMime = dm.getMimeTypeForDownloadedFile(entry.systemDownloadId).orEmpty().ifBlank { fallbackMime }
+                    return dmUri to dmMime
+                }
+            }
+        }
+
+        // 2. Try local file candidates via FileProvider (now configured for external_storage + external_app_files + cache)
+        val pubDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val candidates = listOfNotNull(
+            entry.localPath.takeIf { it.isNotBlank() }?.let { File(it) },
+            File(pubDownloads, entry.fileName),
+            File(File(pubDownloads, "Parrot"), entry.fileName),
+            File(File(pubDownloads, "Sari"), entry.fileName),
+            ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, entry.fileName) },
+            ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(File(it, "Sari"), entry.fileName) }
+        )
+        for (f in candidates) {
+            if (f.exists() && f.isFile) {
+                val uri = runCatching { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f) }.getOrNull()
+                if (uri != null) return uri to fallbackMime
+            }
+        }
+
+        // 3. Query MediaStore.Downloads by DISPLAY_NAME on Android 10+ (API 29+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                ctx.contentResolver.query(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(android.provider.MediaStore.Downloads._ID, android.provider.MediaStore.Downloads.MIME_TYPE),
+                    "${android.provider.MediaStore.Downloads.DISPLAY_NAME} = ?",
+                    arrayOf(entry.fileName),
+                    "${android.provider.MediaStore.Downloads.DATE_MODIFIED} DESC"
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        val m = c.getString(1).orEmpty().ifBlank { fallbackMime }
+                        val uri = android.content.ContentUris.withAppendedId(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                        return uri to m
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     fun openDownloadedFile(entry: DownloadEntry) {
         val ctx = getApplication<Application>()
-        val file = entry.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), entry.fileName)
-        if (file.exists()) {
-            val opened = runCatching {
-                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                val mime = entry.mimeType.ifBlank { guessMimeFromFileName(entry.fileName) }.ifBlank { "*/*" }
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, mime)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                ctx.startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (opened) return
+        val resolved = resolveDownloadContentUri(entry)
+        if (resolved == null) {
+            _uiState.update { it.copy(statusMessage = "No se encontró el archivo ${entry.fileName} en el almacenamiento.") }
+            return
         }
-        openDownloadsFolder()
+        val (uri, rawMime) = resolved
+        val isApk = entry.fileName.lowercase(Locale.ROOT).endsWith(".apk") ||
+            rawMime.equals("application/vnd.android.package-archive", ignoreCase = true)
+        val mime = if (isApk) "application/vnd.android.package-archive" else rawMime
+
+        if (isApk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+            _uiState.update { it.copy(statusMessage = "Activa el permiso para instalar apps desde Parrot y vuelve a tocar el APK.") }
+            runCatching {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${ctx.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(permIntent)
+            }
+            return
+        }
+
+        // Open directly with default app / installer (or Android app chooser if multiple options exist) — NEVER bounce to Android Downloads!
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val directOpened = runCatching {
+            ctx.startActivity(viewIntent)
+            true
+        }.getOrDefault(false)
+        if (directOpened) return
+
+        // Fallback: let user pick any compatible app directly via system chooser
+        val chooserOpened = runCatching {
+            val anyIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "*/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(Intent.createChooser(anyIntent, "Abrir ${entry.fileName}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+        if (!chooserOpened) {
+            _uiState.update { it.copy(statusMessage = "No hay una app instalada para abrir ${entry.fileName}.") }
+        }
     }
 
     fun shareDownloadedFile(entry: DownloadEntry) {
         val ctx = getApplication<Application>()
-        val file = entry.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?: File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), entry.fileName)
-        if (file.exists()) {
-            runCatching {
-                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                val mime = entry.mimeType.ifBlank { guessMimeFromFileName(entry.fileName) }.ifBlank { "*/*" }
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = mime
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                ctx.startActivity(Intent.createChooser(intent, "Compartir archivo").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val resolved = resolveDownloadContentUri(entry) ?: return
+        val (uri, mime) = resolved
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            ctx.startActivity(Intent.createChooser(intent, "Compartir ${entry.fileName}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
