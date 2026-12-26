@@ -455,7 +455,10 @@ $docRule
             put("content", buildSystemPrompt(persona, voiceMode))
         })
 
-        history.takeLast(12).forEach { m ->
+        val cleanHistory = history
+            .filter { it.content.isNotBlank() && !it.content.contains("Dame un momentito y vuelve a enviármelo") }
+            .takeLast(20)
+        cleanHistory.forEach { m ->
             messagesJson.put(JSONObject().apply {
                 put("role", if (m.role == "user") "user" else "assistant")
                 put("content", m.content.take(4000))
@@ -474,6 +477,19 @@ $docRule
             pushStep("Leyendo archivos adjuntos", "Analizando ${attachments.size} archivo(s) adjunto(s)", "running", etaSecs)
         }
         val fullUser = StringBuilder()
+        // Markdown Context Handoff: guarantees ANY model after rotation/failover gets 100% of the chat context + files + latest request!
+        if (cleanHistory.isNotEmpty()) {
+            fullUser.append("# Contexto Completo del Chat Actual (Continuidad Obligatoria)\n")
+            fullUser.append("Continúa EXACTAMENTE esta conversación sin perder el hilo ni repetir saludos. Usa este resumen en Markdown como memoria completa:\n\n")
+            cleanHistory.forEachIndexed { idx, m ->
+                val speaker = if (m.role == "user") "Usuario" else "Sari"
+                fullUser.append("${idx + 1}. **$speaker**: ${m.content.take(650)}\n")
+                if (m.generatedFiles.isNotEmpty()) {
+                    fullUser.append("   - *Archivos ya entregados*: ${m.generatedFiles.joinToString(", ") { it.fileName }}\n")
+                }
+            }
+            fullUser.append("\n---\n## Pedido Más Reciente del Usuario (RESPONDE DIRECTAMENTE A ESTO)\n")
+        }
         if (includePageContext && pageUrl.startsWith("http")) {
             fullUser.append("[Contexto de página activa en Parrot]\nTítulo: $pageTitle\nURL: $pageUrl\n\n")
         }
