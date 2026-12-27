@@ -182,7 +182,13 @@ data class BrowserUiState(
     val sariVoiceRms: Float = 0f,
     val sariPartialTranscript: String = "",
     val sariCameraPreview: ImageBitmap? = null,
-    val sariCameraDataUrl: String? = null
+    val sariCameraDataUrl: String? = null,
+    val discordActivityEnabled: Boolean = true,
+    val discordWebhookUrl: String = "",
+    val listenRoomCode: String = "",
+    val listenRoomRole: String = "",
+    val listenRoomStatus: String = "",
+    val listenJoinRequests: List<ListenJoinRequest> = emptyList()
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -228,6 +234,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var remotePollJob: Job? = null
     private var lastRemoteThumbUrl: String = ""
+    private var listenRoomJob: Job? = null
+    private var lastListenSyncUrl: String = ""
+    private var lastDiscordWebhookTitle: String = ""
     private val pausedDownloadIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val cancelledDownloadIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val dismissedExternalAppHosts = mutableSetOf<String>()
@@ -260,6 +269,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 remoteAccount = prefs.getString("remote_account", "") ?: "",
                 sariPersona = prefs.getString("sari_persona", "femenina") ?: "femenina",
                 sariThreads = loadSariThreads(),
+                discordActivityEnabled = prefs.getBoolean("discord_activity_enabled", true),
+                discordWebhookUrl = prefs.getString("discord_webhook_url", "") ?: "",
                 downloads = loadSavedDownloads(),
                 tabs = if (restoredTabs.isNotEmpty()) restoredTabs else it.tabs,
                 activeTabId = if (restoredTabs.isNotEmpty()) restoredTabs.first().id else it.activeTabId
@@ -1656,14 +1667,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun syncMediaNotification() {
         val s = _uiState.value
         if (s.backgroundPlaybackEnabled && s.hasActiveMedia) {
+            val platform = ParrotDiscordListenSync.detectPlatform(s.activeTab.url)
+            val richTitle = if (s.discordActivityEnabled && platform != "Parrot Browser") {
+                "${s.activeTab.title} · $platform"
+            } else s.activeTab.title
             ParrotMediaService.update(
                 context = getApplication(),
-                title = s.activeTab.title,
+                title = richTitle,
                 isPlaying = s.isPipPlaying,
                 isMuted = s.isMediaMuted,
                 isRepeat = s.isRepeatEnabled,
                 artworkUrl = extractYoutubeArtworkUrl(s.activeTab.url)
             )
+            broadcastAndroidListenActivityIfNeeded(s.activeTab.url, s.activeTab.title, s.isPipPlaying)
         } else {
             ParrotMediaService.stop(getApplication())
         }
@@ -4230,6 +4246,169 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             loadRemoteResultThumbnails(results)
+        }
+    }
+
+    // ==================== DISCORD & LISTEN TOGETHER ====================
+    fun setDiscordActivityEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("discord_activity_enabled", enabled).apply()
+        _uiState.update { it.copy(discordActivityEnabled = enabled) }
+    }
+
+    fun setDiscordWebhookUrl(url: String) {
+        val clean = url.trim()
+        prefs.edit().putString("discord_webhook_url", clean).apply()
+        _uiState.update { it.copy(discordWebhookUrl = clean) }
+    }
+
+    private fun broadcastAndroidListenActivityIfNeeded(url: String, title: String, isPlaying: Boolean) {
+        val st = _uiState.value
+        val platform = ParrotDiscordListenSync.detectPlatform(url)
+        if (st.listenRoomRole == "host" && st.listenRoomCode.isNotBlank() && url.startsWith("http")) {
+            val sig = "$url|$isPlaying"
+            if (sig != lastListenSyncUrl) {
+                lastListenSyncUrl = sig
+                viewModelScope.launch(Dispatchers.IO) {
+                    ParrotDiscordListenSync.publishRoomEvent(
+                        st.listenRoomCode,
+                        JSONObject().apply {
+                            put("type", "sync")
+                            put("url", url)
+                            put("title", title)
+                            put("platform", platform)
+                            put("currentTime", 0.0)
+                            put("isPlaying", isPlaying)
+                        }
+                    )
+                }
+            }
+        }
+        if (st.discordActivityEnabled && isPlaying && st.discordWebhookUrl.isNotBlank() && title != lastDiscordWebhookTitle && title.isNotBlank()) {
+            lastDiscordWebhookTitle = title
+            viewModelScope.launch(Dispatchers.IO) {
+                ParrotDiscordListenSync.postDiscordWebhookActivity(st.discordWebhookUrl, title, platform, url, st.listenRoomCode)
+            }
+        }
+    }
+
+    fun createListenRoom() {
+        val code = ParrotDiscordListenSync.generateRoomCode()
+        listenRoomJob?.cancel()
+        _uiState.update {
+            it.copy(
+                listenRoomCode = code,
+                listenRoomRole = "host",
+                listenRoomStatus = "Sala activa: $code (comparte el código)",
+                listenJoinRequests = emptyList()
+            )
+        }
+        listenRoomJob = viewModelScope.launch(Dispatchers.IO) {
+            ParrotDiscordListenSync.listenRoomBlocking(
+                roomCode = code,
+                isStillActive = { _uiState.value.listenRoomCode.equals(code, ignoreCase = true) }
+            ) { ev ->
+                if (ev.optString("type") == "join_req") {
+                    val req = ListenJoinRequest(
+                        id = ev.optString("id", "req"),
+                        from = ev.optString("from", "Amigo"),
+                        room = code
+                    )
+                    _uiState.update { st ->
+                        if (st.listenJoinRequests.any { it.id == req.id }) st
+                        else st.copy(
+                            listenJoinRequests = st.listenJoinRequests + req,
+                            statusMessage = "${req.from} quiere escuchar música contigo"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun joinListenRoom(rawCode: String) {
+        val code = rawCode.trim().uppercase(Locale.ROOT)
+        if (code.isBlank()) return
+        listenRoomJob?.cancel()
+        val myName = _uiState.value.profiles.firstOrNull { it.id == _uiState.value.activeProfileId }?.name ?: "Amigo en Parrot"
+        _uiState.update {
+            it.copy(
+                listenRoomCode = code,
+                listenRoomRole = "guest",
+                listenRoomStatus = "Solicitud enviada a $code · esperando aprobación..."
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            ParrotDiscordListenSync.publishRoomEvent(
+                code,
+                JSONObject().apply {
+                    put("type", "join_req")
+                    put("id", "req_${System.currentTimeMillis()}")
+                    put("from", myName)
+                }
+            )
+        }
+        listenRoomJob = viewModelScope.launch(Dispatchers.IO) {
+            ParrotDiscordListenSync.listenRoomBlocking(
+                roomCode = code,
+                isStillActive = { _uiState.value.listenRoomCode.equals(code, ignoreCase = true) }
+            ) { ev ->
+                val t = ev.optString("type")
+                if (t == "join_accept" || t == "sync") {
+                    val targetUrl = ev.optString("url")
+                    val ct = ev.optDouble("currentTime", 0.0)
+                    val playing = ev.optBoolean("isPlaying", true)
+                    mainHandler.post {
+                        if (t == "join_accept") {
+                            _uiState.update { it.copy(listenRoomStatus = "Escuchando juntos en $code") }
+                        }
+                        if (targetUrl.startsWith("http")) {
+                            if (_uiState.value.activeTab.url != targetUrl) {
+                                setOverlay(BrowserOverlay.NONE)
+                                navigateActiveTab(targetUrl)
+                            } else {
+                                val wv = webViews[_uiState.value.activeTabId]
+                                wv?.evaluateJavascript(
+                                    "(function(){var m=document.querySelector('video,audio');if(m){if(Math.abs(m.currentTime-($ct))>2.5)m.currentTime=$ct;if($playing){if(m.paused)m.play().catch(function(){});}else{if(!m.paused)m.pause();}}})();",
+                                    null
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun respondListenJoinRequest(reqId: String, accept: Boolean) {
+        val st = _uiState.value
+        _uiState.update { it.copy(listenJoinRequests = it.listenJoinRequests.filterNot { r -> r.id == reqId }) }
+        if (accept && st.listenRoomCode.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                ParrotDiscordListenSync.publishRoomEvent(
+                    st.listenRoomCode,
+                    JSONObject().apply {
+                        put("type", "join_accept")
+                        put("id", reqId)
+                        put("url", st.activeTab.url)
+                        put("title", st.activeTab.title)
+                        put("currentTime", 0.0)
+                        put("isPlaying", st.isPipPlaying)
+                    }
+                )
+            }
+        }
+    }
+
+    fun leaveListenRoom() {
+        listenRoomJob?.cancel()
+        listenRoomJob = null
+        _uiState.update {
+            it.copy(
+                listenRoomCode = "",
+                listenRoomRole = "",
+                listenRoomStatus = "",
+                listenJoinRequests = emptyList()
+            )
         }
     }
 

@@ -5673,6 +5673,124 @@ private fun SettingsOverlay(
                                     onCheckedChange = viewModel::setAutoPipOnLeave
                                 )
                                 ToggleRow(
+                                    title = "Compartir actividad con Discord (Escuchando...)",
+                                    checked = state.discordActivityEnabled,
+                                    onCheckedChange = viewModel::setDiscordActivityEnabled
+                                )
+                                Text(
+                                    text = "Compatible con YouTube, YouTube Music, Spotify, Deezer, Claro Música, Claro Video, SoundCloud y más.",
+                                    color = colors.textSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                                var listenCodeInput by remember { mutableStateOf("") }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(colors.surfaceMuted)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Escuchar juntos en vivo", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        state.listenRoomStatus.ifBlank { "Crea una sala o solicita unirte para escuchar la misma canción simultáneamente con amigos en Parrot." },
+                                        color = colors.textSecondary,
+                                        fontSize = 11.5.sp
+                                    )
+                                    if (state.listenRoomCode.isNotBlank()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FlatButton(
+                                                text = "${state.listenRoomCode} · Copiar",
+                                                icon = VectorIcons.ShareIcon,
+                                                bg = colors.primarySoft,
+                                                fg = colors.primary,
+                                                onClick = {
+                                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    cb?.setPrimaryClip(ClipData.newPlainText("Sala Parrot", state.listenRoomCode))
+                                                }
+                                            )
+                                            FlatButton(
+                                                text = "Salir",
+                                                icon = VectorIcons.CloseIcon,
+                                                bg = colors.surface,
+                                                fg = colors.textPrimary,
+                                                onClick = viewModel::leaveListenRoom
+                                            )
+                                        }
+                                    } else {
+                                        FlatButton(
+                                            text = "Crear sala Escuchar juntos",
+                                            icon = VectorIcons.PlayTriangle,
+                                            bg = colors.primary,
+                                            fg = Color.White,
+                                            onClick = viewModel::createListenRoom
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(colors.surface)
+                                                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                                            ) {
+                                                if (listenCodeInput.isEmpty()) {
+                                                    Text("Código (ej. PARROT-4821)", color = colors.textSecondary, fontSize = 12.sp)
+                                                }
+                                                BasicTextField(
+                                                    value = listenCodeInput,
+                                                    onValueChange = { listenCodeInput = it },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 12.5.sp),
+                                                    cursorBrush = SolidColor(colors.primary),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            FlatButton(
+                                                text = "Solicitar",
+                                                icon = VectorIcons.SearchLens,
+                                                bg = colors.primarySoft,
+                                                fg = colors.primary,
+                                                onClick = { viewModel.joinListenRoom(listenCodeInput) }
+                                            )
+                                        }
+                                    }
+                                    state.listenJoinRequests.forEach { rq ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colors.surface)
+                                                .padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text("${rq.from} quiere escuchar contigo", color = colors.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(colors.primary)
+                                                    .clickable { viewModel.respondListenJoinRequest(rq.id, true) }
+                                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            ) {
+                                                Text("Aceptar", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(colors.surfaceMuted)
+                                                    .clickable { viewModel.respondListenJoinRequest(rq.id, false) }
+                                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                            ) {
+                                                Text("No", color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                                ToggleRow(
                                     title = "Aceleración por hardware (60 FPS YouTube)",
                                     checked = state.youtubeHwAccel,
                                     onCheckedChange = viewModel::setYoutubeHwAccel
