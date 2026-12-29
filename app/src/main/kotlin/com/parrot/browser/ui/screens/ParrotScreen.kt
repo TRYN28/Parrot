@@ -2273,6 +2273,16 @@ private fun ChromeOverflowMenu(
                 .background(colors.surfaceMuted)
         )
         ChromeMenuItem(
+            icon = VectorIcons.PlayTriangle,
+            label = "YouTube Music (Integrado)",
+            onClick = { onDismiss(); viewModel.openMusicPlayer("ytmusic") }
+        )
+        ChromeMenuItem(
+            icon = VectorIcons.Headphones,
+            label = "Spotify (Integrado)",
+            onClick = { onDismiss(); viewModel.openMusicPlayer("spotify") }
+        )
+        ChromeMenuItem(
             icon = VectorIcons.Headphones,
             label = "Discord y Escuchar juntos",
             onClick = { onDismiss(); viewModel.setOverlay(BrowserOverlay.SETTINGS) }
@@ -2685,7 +2695,71 @@ private fun ParrotAndroidHomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Built-in Music Players (YouTube Music & Spotify)
+            Text(
+                text = "Reproductores integrados",
+                color = heroSub,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xE614151A))
+                        .clickable { viewModel.openMusicPlayer("ytmusic") }
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF0033)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VectorIcons.PlayTriangle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("YouTube Music", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Oficial · FLAC · DJ", color = Color(0xFFB0B8C8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xE614151A))
+                        .clickable { viewModel.openMusicPlayer("spotify") }
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1ED760)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(VectorIcons.Headphones, contentDescription = null, tint = Color(0xFF050505), modifier = Modifier.size(17.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Spotify", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Crossfade · DJ", color = Color(0xFFB0B8C8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Pinned sites grid with real website favicons + Pin/Unpin
             val sites = state.pinnedSites

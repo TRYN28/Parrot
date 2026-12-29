@@ -1,0 +1,489 @@
+package com.parrot.browser
+
+import android.content.Context
+import android.os.Environment
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+object ParrotMusicServer {
+    const val PORT = 47826
+    private val started = AtomicBoolean(false)
+    private val pool = Executors.newCachedThreadPool()
+    private val streamCache = ConcurrentHashMap<String, Pair<String, Long>>()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var onNowPlaying: ((title: String, artist: String, url: String, platform: String, playing: Boolean) -> Unit)? = null
+
+    fun start(
+        context: Context,
+        nowPlayingCb: (title: String, artist: String, url: String, platform: String, playing: Boolean) -> Unit
+    ) {
+        appContext = context.applicationContext
+        onNowPlaying = nowPlayingCb
+        if (!started.compareAndSet(false, true)) return
+        Thread {
+            runCatching {
+                val server = ServerSocket(PORT, 32, InetAddress.getByName("127.0.0.1"))
+                while (true) {
+                    val client = server.accept()
+                    pool.execute { handleClient(client) }
+                }
+            }.onFailure {
+                started.set(false)
+            }
+        }.apply { isDaemon = true; name = "ParrotMusicServer" }.start()
+    }
+
+    private data class TrackItem(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val duration: String,
+        val durationSecs: Double,
+        val thumbnail: String,
+        val isOfficial: Boolean,
+        val shareUrl: String,
+        val score: Int
+    ) {
+        fun toJson(mode: String): JSONObject = JSONObject().apply {
+            put("id", id)
+            put("title", title)
+            put("artist", artist)
+            put("album", "")
+            put("duration", duration)
+            put("duration_secs", durationSecs)
+            put("thumbnail", thumbnail)
+            put("is_official", isOfficial)
+            put("has_video", true)
+            put("source", mode)
+            put("share_url", shareUrl)
+            put("score", score)
+        }
+    }
+
+    private fun parseDurationSecs(dur: String): Double {
+        val parts = dur.split(":").mapNotNull { it.trim().toDoubleOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60.0 + parts[1]
+            3 -> parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]
+            else -> 0.0
+        }
+    }
+
+    private fun scoreTrack(query: String, title: String, artist: String, durSecs: Double): Pair<Int, Boolean> {
+        val q = query.lowercase(Locale.ROOT)
+        val t = title.lowercase(Locale.ROOT)
+        val a = artist.lowercase(Locale.ROOT)
+        var score = 20
+        var official = false
+        if (a.contains(" - topic")) { score += 48; official = true }
+        if (a.contains("vevo") || t.contains("official audio") || t.contains("audio oficial")) { score += 40; official = true }
+        if (t.contains("official video") || t.contains("official music video") || t.contains("video oficial")) { score += 34; official = true }
+        if (t.contains("lyrics") || t.contains("letra")) score += 12
+
+        val noisy = listOf(
+            "cover", "karaoke", "instrumental", "8d audio", "slowed", "reverb",
+            "nightcore", "sped up", "parody", "parodia", "tribute", "piano version",
+            "guitar lesson", "tutorial", "reaction", "reacción", "live cover", "chipmunk"
+        )
+        for (bad in noisy) {
+            if ((t.contains(bad) || a.contains(bad)) && !q.contains(bad)) score -= 65
+        }
+        if ((t.contains("remix") || t.contains("mashup")) && !q.contains("remix") && !q.contains("mashup")) score -= 22
+        q.split(Regex("\\s+")).filter { it.length >= 2 }.forEach { tok ->
+            if (t.contains(tok)) score += 10
+            if (a.contains(tok)) score += 8
+        }
+        if (durSecs in 75.0..720.0) score += 10
+        else if (durSecs > 0.0 && durSecs < 45.0) score -= 25
+        return score to official
+    }
+
+    private fun resolveSpotifyOembed(url: String): String? = runCatching {
+        val enc = URLEncoder.encode(url, "UTF-8")
+        val conn = (URL("https://open.spotify.com/oembed?url=$enc").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+        JSONObject(body).optString("title", "").trim().takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun collectByKey(node: Any?, key: String, out: MutableList<JSONObject>) {
+        when (node) {
+            is JSONObject -> {
+                if (node.has(key)) {
+                    node.optJSONObject(key)?.let { out.add(it) }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectByKey(node.opt(keys.next()), key, out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectByKey(node.opt(i), key, out)
+                }
+            }
+        }
+    }
+
+    private fun searchOfficialTracks(rawQuery: String, mode: String): List<TrackItem> {
+        var query = rawQuery.trim()
+        if (query.isEmpty()) return emptyList()
+        if (query.contains("open.spotify.com/")) {
+            resolveSpotifyOembed(query)?.let { query = it }
+        }
+        val all = mutableListOf<TrackItem>()
+
+        // 1. YouTube Music InnerTube WEB_REMIX
+        runCatching {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20250101.01.00")
+                    put("hl", "es")
+                    put("gl", "US")
+                }))
+                put("query", query)
+            }.toString()
+            val conn = (URL("https://music.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 7000
+                readTimeout = 7000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Origin", "https://music.youtube.com")
+                setRequestProperty("Referer", "https://music.youtube.com/")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val items = mutableListOf<JSONObject>()
+            collectByKey(JSONObject(body), "musicResponsiveListItemRenderer", items)
+            for (item in items) {
+                val vid = item.optJSONObject("playlistItemData")?.optString("videoId", "").orEmpty()
+                if (vid.length != 11) continue
+                val cols = item.optJSONArray("flexColumns") ?: continue
+                val title = cols.optJSONObject(0)
+                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "")?.trim().orEmpty()
+                if (title.isEmpty()) continue
+                val runs = cols.optJSONObject(1)
+                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.optJSONObject("text")?.optJSONArray("runs")
+                val texts = mutableListOf<String>()
+                if (runs != null) {
+                    for (i in 0 until runs.length()) {
+                        val s = runs.optJSONObject(i)?.optString("text", "")?.trim().orEmpty()
+                        if (s.isNotEmpty() && s != "•" && s != "·" && s != "Canción" && s != "Song" && s != "Video") texts.add(s)
+                    }
+                }
+                val artist = texts.firstOrNull().orEmpty().ifBlank { "Artista oficial" }
+                val dur = texts.lastOrNull()?.takeIf { it.contains(":") && it.all { c -> c.isDigit() || c == ':' } } ?: "3:30"
+                val thumbs = item.optJSONObject("thumbnail")?.optJSONObject("musicThumbnailRenderer")
+                    ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                val thumb = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url", "").orEmpty()
+                    .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
+                val durSecs = parseDurationSecs(dur)
+                val (sc0, _) = scoreTrack(query, title, artist, durSecs)
+                val share = if (mode == "spotify") {
+                    "https://open.spotify.com/search/${URLEncoder.encode("$title $artist", "UTF-8")}"
+                } else {
+                    "https://music.youtube.com/watch?v=$vid"
+                }
+                all.add(TrackItem(vid, title, artist, dur, durSecs, thumb, true, share, sc0 + 28))
+            }
+        }
+
+        // 2. YouTube InnerTube WEB official audio fallback/enrichment
+        runCatching {
+            val boosted = if (query.contains("official", true) || query.contains("oficial", true)) query else "$query official audio"
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20250101.00.00")
+                    put("hl", "es")
+                    put("gl", "US")
+                }))
+                put("query", boosted)
+            }.toString()
+            val conn = (URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 7000
+                readTimeout = 7000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val vrs = mutableListOf<JSONObject>()
+            collectByKey(JSONObject(body), "videoRenderer", vrs)
+            for (vr in vrs.take(14)) {
+                val vid = vr.optString("videoId", "")
+                if (vid.length != 11) continue
+                val title = vr.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "")?.trim().orEmpty()
+                if (title.isEmpty()) continue
+                val artistRaw = vr.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "YouTube")?.trim().orEmpty()
+                val dur = vr.optJSONObject("lengthText")?.optString("simpleText", "3:30")?.trim().orEmpty().ifBlank { "3:30" }
+                val durSecs = parseDurationSecs(dur)
+                val (sc, off) = scoreTrack(query, title, artistRaw, durSecs)
+                val artist = artistRaw.removeSuffix(" - Topic")
+                val share = if (mode == "spotify") {
+                    "https://open.spotify.com/search/${URLEncoder.encode("$title $artist", "UTF-8")}"
+                } else {
+                    "https://music.youtube.com/watch?v=$vid"
+                }
+                all.add(TrackItem(vid, title, artist, dur, durSecs, "https://i.ytimg.com/vi/$vid/hqdefault.jpg", off, share, sc))
+            }
+        }
+
+        val best = LinkedHashMap<String, TrackItem>()
+        for (tr in all) {
+            val ex = best[tr.id]
+            if (ex == null || tr.score > ex.score) best[tr.id] = tr
+        }
+        return best.values.sortedByDescending { it.score }.take(18)
+    }
+
+    private fun resolveStreamUrl(videoId: String, kind: String): String? {
+        if (videoId.length != 11) return null
+        val key = "$videoId:$kind"
+        streamCache[key]?.let { (u, ts) ->
+            if (System.currentTimeMillis() - ts < 900_000L) return u
+        }
+        val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+        val fmt = if (kind == "video") "best[ext=mp4][height<=720]/best[ext=mp4]/best" else "bestaudio[ext=m4a]/bestaudio/best"
+        val resolved = runCatching {
+            val req = YoutubeDLRequest(watchUrl).apply {
+                addOption("-g")
+                addOption("--no-warnings")
+                addOption("--no-playlist")
+                addOption("-f", fmt)
+            }
+            val resp = YoutubeDL.getInstance().execute(req, null, null)
+            resp.out.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+        }.getOrNull()
+        if (resolved != null) {
+            streamCache[key] = resolved to System.currentTimeMillis()
+        }
+        return resolved
+    }
+
+    private fun fetchLyrics(title: String, artist: String): JSONObject {
+        runCatching {
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val conn = (URL("https://lrclib.net/api/search?q=$q").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "ParrotBrowser/2.17")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val arr = JSONArray(body)
+            if (arr.length() > 0) {
+                val first = arr.getJSONObject(0)
+                val plain = first.optString("plainLyrics", "")
+                val synced = first.optString("syncedLyrics", "")
+                if (plain.isNotBlank() || synced.isNotBlank()) {
+                    return JSONObject().put("ok", true).put("plain", plain).put("synced", synced)
+                }
+            }
+        }
+        return JSONObject().put("ok", false).put("plain", "No se encontraron letras para esta pista.").put("synced", "")
+    }
+
+    private fun downloadTrack(videoId: String, title: String, format: String): JSONObject {
+        if (videoId.length != 11) return JSONObject().put("ok", false).put("error", "ID inválido")
+        return runCatching {
+            val dlDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AdDock")
+            if (!dlDir.exists()) dlDir.mkdirs()
+            val safe = title.replace(Regex("[^a-zA-Z0-9 _-]"), "_").take(80).ifBlank { videoId }
+            val outTmpl = File(dlDir, "$safe.%(ext)s").absolutePath
+            val req = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
+                addOption("--no-warnings")
+                addOption("--no-playlist")
+                addOption("-o", outTmpl)
+                when (format.lowercase(Locale.ROOT)) {
+                    "flac" -> { addOption("-x"); addOption("--audio-format", "flac"); addOption("--audio-quality", "0") }
+                    "wav" -> { addOption("-x"); addOption("--audio-format", "wav"); addOption("--audio-quality", "0") }
+                    "m4a" -> { addOption("-x"); addOption("--audio-format", "m4a"); addOption("--audio-quality", "0") }
+                    "mp4" -> { addOption("-f", "best[ext=mp4]/best") }
+                    else -> { addOption("-x"); addOption("--audio-format", "mp3"); addOption("--audio-quality", "0") }
+                }
+            }
+            YoutubeDL.getInstance().execute(req, null, null)
+            JSONObject().put("ok", true).put("folder", dlDir.absolutePath)
+        }.getOrElse { e ->
+            JSONObject().put("ok", false).put("error", e.message ?: "Error al descargar")
+        }
+    }
+
+    private fun parseQuery(qs: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        for (pair in qs.split("&")) {
+            if (pair.isBlank()) continue
+            val parts = pair.split("=", limit = 2)
+            val k = runCatching { URLDecoder.decode(parts[0], "UTF-8") }.getOrDefault(parts[0])
+            val v = if (parts.size > 1) runCatching { URLDecoder.decode(parts[1], "UTF-8") }.getOrDefault(parts[1]) else ""
+            map[k] = v
+        }
+        return map
+    }
+
+    private fun sendHttp(out: OutputStream, status: String, contentType: String, body: ByteArray) {
+        val hdr = "HTTP/1.1 $status\r\nContent-Type: $contentType\r\nContent-Length: ${body.size}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+        out.write(hdr.toByteArray(Charsets.UTF_8))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun handleProxy(out: OutputStream, id: String, kind: String, rangeHdr: String?) {
+        val upstream = resolveStreamUrl(id, kind)
+        if (upstream == null) {
+            sendHttp(out, "502 Bad Gateway", "text/plain", "Stream error".toByteArray())
+            return
+        }
+        runCatching {
+            val conn = (URL(upstream).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 20000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile Safari/537.36")
+                if (!rangeHdr.isNullOrBlank()) setRequestProperty("Range", rangeHdr)
+            }
+            val code = conn.responseCode
+            val statusLine = if (code == 206) "206 Partial Content" else "200 OK"
+            val ct = conn.contentType ?: if (kind == "video") "video/mp4" else "audio/mp4"
+            val sb = StringBuilder("HTTP/1.1 $statusLine\r\nContent-Type: $ct\r\nAccess-Control-Allow-Origin: *\r\nAccept-Ranges: bytes\r\nConnection: close\r\n")
+            conn.getHeaderField("Content-Length")?.let { sb.append("Content-Length: $it\r\n") }
+            conn.getHeaderField("Content-Range")?.let { sb.append("Content-Range: $it\r\n") }
+            sb.append("\r\n")
+            out.write(sb.toString().toByteArray(Charsets.UTF_8))
+            conn.inputStream.use { inp ->
+                val buf = ByteArray(32768)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+            out.flush()
+            conn.disconnect()
+        }
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { s ->
+            runCatching {
+                s.soTimeout = 10000
+                val inp = s.getInputStream()
+                val out = s.getOutputStream()
+                val br = BufferedReader(InputStreamReader(inp, Charsets.UTF_8))
+                val reqLine = br.readLine() ?: return
+                val parts = reqLine.trim().split(" ")
+                if (parts.size < 2) return
+                val method = parts[0]
+                val rawPath = parts[1]
+                var contentLen = 0
+                var rangeHdr: String? = null
+                while (true) {
+                    val line = br.readLine() ?: break
+                    if (line.isEmpty()) break
+                    val low = line.lowercase(Locale.ROOT)
+                    if (low.startsWith("content-length:")) contentLen = low.removePrefix("content-length:").trim().toIntOrNull() ?: 0
+                    else if (low.startsWith("range:")) rangeHdr = line.substringAfter(":").trim()
+                }
+                if (method == "OPTIONS") {
+                    sendHttp(out, "204 No Content", "text/plain", ByteArray(0))
+                    return
+                }
+                val bodyChars = if (contentLen > 0) {
+                    val cbuf = CharArray(contentLen.coerceAtMost(512_000))
+                    var read = 0
+                    while (read < cbuf.size) {
+                        val r = br.read(cbuf, read, cbuf.size - read)
+                        if (r <= 0) break
+                        read += r
+                    }
+                    String(cbuf, 0, read)
+                } else ""
+
+                val path = rawPath.substringBefore("?")
+                val params = parseQuery(rawPath.substringAfter("?", ""))
+                when (path) {
+                    "/", "/player" -> {
+                        val html = appContext?.assets?.open("music_player.html")?.use { it.readBytes() }
+                            ?: "<h1>Parrot Music</h1>".toByteArray()
+                        sendHttp(out, "200 OK", "text/html; charset=utf-8", html)
+                    }
+                    "/api/search" -> {
+                        val q = params["q"].orEmpty()
+                        val mode = params["mode"] ?: "ytmusic"
+                        val arr = JSONArray()
+                        searchOfficialTracks(q, mode).forEach { arr.put(it.toJson(mode)) }
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", JSONObject().put("tracks", arr).toString().toByteArray())
+                    }
+                    "/api/home" -> {
+                        val mode = params["mode"] ?: "ytmusic"
+                        val quick = JSONArray().apply { searchOfficialTracks("top hits 2025 official audio", mode).take(8).forEach { put(it.toJson(mode)) } }
+                        val latino = JSONArray().apply { searchOfficialTracks("exitos latinos reggaeton pop official audio", mode).take(8).forEach { put(it.toJson(mode)) } }
+                        val chill = JSONArray().apply { searchOfficialTracks("chill synthwave focus official audio", mode).take(8).forEach { put(it.toJson(mode)) } }
+                        val res = JSONObject().put("quick", quick).put("latino", latino).put("chill", chill)
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/proxy" -> {
+                        handleProxy(out, params["id"].orEmpty(), params["kind"] ?: "audio", rangeHdr)
+                    }
+                    "/api/lyrics" -> {
+                        val res = fetchLyrics(params["title"].orEmpty(), params["artist"].orEmpty())
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/download" -> {
+                        val v = runCatching { JSONObject(bodyChars) }.getOrDefault(JSONObject())
+                        val res = downloadTrack(v.optString("id"), v.optString("title", "Parrot_Track"), v.optString("format", "mp3"))
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/now_playing" -> {
+                        runCatching {
+                            val v = JSONObject(bodyChars)
+                            onNowPlaying?.invoke(
+                                v.optString("title", ""),
+                                v.optString("artist", ""),
+                                v.optString("url", ""),
+                                v.optString("platform", "YouTube Music"),
+                                v.optBoolean("is_playing", false)
+                            )
+                        }
+                        sendHttp(out, "200 OK", "application/json", "{\"ok\":true}".toByteArray())
+                    }
+                    else -> sendHttp(out, "404 Not Found", "text/plain", "Not found".toByteArray())
+                }
+            }
+        }
+    }
+}

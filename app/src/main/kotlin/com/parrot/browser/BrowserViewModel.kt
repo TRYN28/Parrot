@@ -251,6 +251,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         installBundledAdDockIfNeeded(application)
+        ParrotMusicServer.start(application) { title, artist, url, platform, playing ->
+            if (title.isNotBlank()) {
+                if (playing && _uiState.value.discordActivityEnabled) {
+                    val label = if (artist.isNotBlank()) "$title — $artist · $platform" else "$title · $platform"
+                    ParrotMediaService.start(application, label)
+                }
+                val wh = _uiState.value.discordWebhookUrl
+                if (playing && wh.isNotBlank()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        ParrotDiscordListenSync.postDiscordWebhookActivity(wh, title, platform, url, _uiState.value.listenRoomCode)
+                    }
+                }
+            }
+        }
         refreshExtensions()
         refreshAccountStatus()
         refreshDefaultBrowserStatus()
@@ -4436,6 +4450,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }.getOrDefault(emptyList())
             _uiState.update { it.copy(omniboxSearchSuggestions = items) }
         }
+    }
+
+    fun openMusicPlayer(mode: String) {
+        val m = if (mode.equals("spotify", ignoreCase = true)) "spotify" else "ytmusic"
+        val url = "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=$m"
+        setOverlay(BrowserOverlay.NONE)
+        openExternalLink(url)
     }
 
     fun leaveListenRoom() {
