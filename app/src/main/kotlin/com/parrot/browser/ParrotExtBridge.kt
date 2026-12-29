@@ -728,11 +728,11 @@ class ParrotExtBridge(
             outFile.name to outFile
         }
 
-        val first = runOnce("android_vr,ios")
+        val first = runOnce("visionos,android_vr,ios")
         if (first.isSuccess) return first
         onProgress(2, "Actualizando motor de descargas...")
         forceUpdateYtDl(context.applicationContext)
-        val second = runOnce("tv_embedded,android_vr")
+        val second = runOnce("visionos,tv_embedded,android_vr")
         if (second.isSuccess) return second
         return runOnce("ios,mweb")
     }
