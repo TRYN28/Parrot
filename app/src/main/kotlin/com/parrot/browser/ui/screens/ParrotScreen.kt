@@ -556,9 +556,16 @@ fun ParrotBrowserScreen(
             }
         }
 
-        // Omnibox live suggestions (bookmarks + history) with Motion expand
+        // Omnibox live suggestions (2-3 Google search suggestions + bookmarks/history URLs with real website favicons)
         val q = addressValue.text.trim().lowercase()
-        val suggestions = if (omniboxFocused && q.isNotEmpty() && addressValue.text != activeTab.url) {
+        LaunchedEffect(omniboxFocused, q) {
+            if (omniboxFocused && q.isNotEmpty() && addressValue.text != activeTab.url) {
+                viewModel.fetchOmniboxSuggestions(addressValue.text.trim())
+            } else {
+                viewModel.fetchOmniboxSuggestions("")
+            }
+        }
+        val urlSuggestions = if (omniboxFocused && q.isNotEmpty() && addressValue.text != activeTab.url) {
             (state.bookmarks.map { it.title to it.url } +
                 state.history.map { it.title to it.url })
                 .distinctBy { it.second }
@@ -567,8 +574,19 @@ fun ParrotBrowserScreen(
         } else {
             emptyList()
         }
+        LaunchedEffect(urlSuggestions) {
+            val hosts = urlSuggestions.mapNotNull { (_, u) ->
+                runCatching { android.net.Uri.parse(u).host?.removePrefix("www.") }.getOrNull()?.takeIf { it.isNotBlank() }
+            }.distinct()
+            if (hosts.isNotEmpty()) viewModel.ensureFaviconsForDomains(hosts)
+        }
+        val searchSuggestions = if (omniboxFocused && q.isNotEmpty() && addressValue.text != activeTab.url) {
+            state.omniboxSearchSuggestions.take(3)
+        } else {
+            emptyList()
+        }
         AnimatedVisibility(
-            visible = suggestions.isNotEmpty(),
+            visible = searchSuggestions.isNotEmpty() || urlSuggestions.isNotEmpty(),
             enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
             exit = shrinkVertically(tween(160)) + fadeOut()
         ) {
@@ -579,7 +597,43 @@ fun ParrotBrowserScreen(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                suggestions.forEach { (title, url) ->
+                searchSuggestions.forEach { term ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surfaceMuted)
+                            .clickable {
+                                focusManager.clearFocus()
+                                omniboxFocused = false
+                                viewModel.navigateActiveTab(term)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = VectorIcons.SearchLens,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            term,
+                            color = colors.textPrimary,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("Buscar", color = colors.textSecondary, fontSize = 10.sp)
+                    }
+                }
+                urlSuggestions.forEach { (title, url) ->
+                    val host = remember(url) {
+                        runCatching { android.net.Uri.parse(url).host?.removePrefix("www.") }.getOrNull().orEmpty()
+                    }
+                    val favBmp = state.homeFavicons[host]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -593,15 +647,25 @@ fun ParrotBrowserScreen(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = VectorIcons.SearchLens,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        if (favBmp != null) {
+                            Image(
+                                bitmap = favBmp,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        } else {
+                            Icon(
+                                imageVector = VectorIcons.SearchLens,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(title, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(title.ifBlank { host.ifBlank { url } }, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(url, color = colors.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

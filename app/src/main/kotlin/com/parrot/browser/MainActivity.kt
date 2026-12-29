@@ -235,6 +235,28 @@ class MainActivity : ComponentActivity() {
 
     private fun handleExternalIntent(incoming: Intent?) {
         val url = incoming?.dataString?.trim().orEmpty()
+        if (url.startsWith("parrot://", ignoreCase = true)) {
+            val parsed = runCatching { Uri.parse(url) }.getOrNull()
+            val host = parsed?.host?.lowercase().orEmpty()
+            if (host == "listen") {
+                val room = parsed?.getQueryParameter("room")?.trim().orEmpty()
+                val mediaUrl = parsed?.getQueryParameter("url")?.trim().orEmpty()
+                if (room.isNotBlank()) {
+                    viewModel.joinListenRoom(room)
+                }
+                if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
+                    viewModel.openExternalLink(mediaUrl)
+                }
+                viewModel.setOverlay(BrowserOverlay.SETTINGS)
+                return
+            } else if (host == "open") {
+                val target = parsed?.getQueryParameter("url")?.trim().orEmpty()
+                if (target.startsWith("http://") || target.startsWith("https://")) {
+                    viewModel.openExternalLink(target)
+                    return
+                }
+            }
+        }
         if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
             viewModel.openExternalLink(url)
             return

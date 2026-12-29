@@ -188,7 +188,8 @@ data class BrowserUiState(
     val listenRoomCode: String = "",
     val listenRoomRole: String = "",
     val listenRoomStatus: String = "",
-    val listenJoinRequests: List<ListenJoinRequest> = emptyList()
+    val listenJoinRequests: List<ListenJoinRequest> = emptyList(),
+    val omniboxSearchSuggestions: List<String> = emptyList()
 ) {
     val activeTab: BrowserTab
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -4396,6 +4397,44 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 )
             }
+        }
+    }
+
+    private var omniboxSuggestJob: Job? = null
+
+    fun fetchOmniboxSuggestions(rawQuery: String) {
+        val q = rawQuery.trim()
+        omniboxSuggestJob?.cancel()
+        if (q.length < 2 || q.startsWith("http://", ignoreCase = true) || q.startsWith("https://", ignoreCase = true)) {
+            if (_uiState.value.omniboxSearchSuggestions.isNotEmpty()) {
+                _uiState.update { it.copy(omniboxSearchSuggestions = emptyList()) }
+            }
+            return
+        }
+        omniboxSuggestJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(140L)
+            val items = runCatching {
+                val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                val url = java.net.URL("https://suggestqueries.google.com/complete/search?client=chrome&hl=es&q=$enc")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 2500
+                    readTimeout = 2500
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile Safari/537.36")
+                }
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.disconnect()
+                val arr = org.json.JSONArray(body)
+                val list = arr.optJSONArray(1)
+                buildList {
+                    if (list != null) {
+                        for (i in 0 until minOf(list.length(), 3)) {
+                            val s = list.optString(i, "").trim()
+                            if (s.isNotEmpty() && !s.equals(q, ignoreCase = true)) add(s)
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            _uiState.update { it.copy(omniboxSearchSuggestions = items) }
         }
     }
 
