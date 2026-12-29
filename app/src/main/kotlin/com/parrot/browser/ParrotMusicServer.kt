@@ -32,11 +32,11 @@ object ParrotMusicServer {
     private var appContext: Context? = null
 
     @Volatile
-    private var onNowPlaying: ((title: String, artist: String, url: String, platform: String, playing: Boolean) -> Unit)? = null
+    private var onNowPlaying: ((title: String, artist: String, url: String, platform: String, thumbnail: String, playing: Boolean) -> Unit)? = null
 
     fun start(
         context: Context,
-        nowPlayingCb: (title: String, artist: String, url: String, platform: String, playing: Boolean) -> Unit
+        nowPlayingCb: (title: String, artist: String, url: String, platform: String, thumbnail: String, playing: Boolean) -> Unit
     ) {
         appContext = context.applicationContext
         onNowPlaying = nowPlayingCb
@@ -476,6 +476,7 @@ object ParrotMusicServer {
                                 v.optString("artist", ""),
                                 v.optString("url", ""),
                                 v.optString("platform", "YouTube Music"),
+                                v.optString("thumbnail", ""),
                                 v.optBoolean("is_playing", false)
                             )
                         }

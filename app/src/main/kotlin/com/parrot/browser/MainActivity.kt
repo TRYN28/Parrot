@@ -326,7 +326,7 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         val state = viewModel.uiState.value
         if (state.backgroundPlaybackEnabled && state.hasActiveMedia && state.isPipPlaying) {
-            ParrotMediaService.start(this, state.activeTab.title)
+            viewModel.syncMediaNotification()
         }
         val url = state.activeTab.url.lowercase()
         val isAutoPipMedia = url.contains("youtube.com/watch") ||

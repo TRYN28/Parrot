@@ -27,6 +27,7 @@ class ParrotMediaService : Service() {
     private var mediaSession: MediaSession? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var fullTitle: String = "Reproducción en segundo plano"
+    private var currentSubtitle: String = "Parrot Browser"
     private var currentPlaying: Boolean = true
     private var currentMuted: Boolean = false
     private var currentRepeat: Boolean = false
@@ -40,6 +41,7 @@ class ParrotMediaService : Service() {
         const val ACTION_START = "com.parrot.browser.MEDIA_START"
         const val ACTION_STOP = "com.parrot.browser.MEDIA_STOP"
         const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_SUBTITLE = "extra_subtitle"
         const val EXTRA_PLAYING = "extra_playing"
         const val EXTRA_MUTED = "extra_muted"
         const val EXTRA_REPEAT = "extra_repeat"
@@ -48,8 +50,8 @@ class ParrotMediaService : Service() {
         @Volatile
         var instance: ParrotMediaService? = null
 
-        fun start(context: Context, title: String, artworkUrl: String = "") {
-            update(context, title, isPlaying = true, isMuted = false, isRepeat = false, artworkUrl = artworkUrl)
+        fun start(context: Context, title: String, artworkUrl: String = "", subtitle: String = "Parrot Browser") {
+            update(context, title, isPlaying = true, isMuted = false, isRepeat = false, artworkUrl = artworkUrl, subtitle = subtitle)
         }
 
         fun update(
@@ -58,16 +60,18 @@ class ParrotMediaService : Service() {
             isPlaying: Boolean,
             isMuted: Boolean,
             isRepeat: Boolean,
-            artworkUrl: String = ""
+            artworkUrl: String = "",
+            subtitle: String = ""
         ) {
             val running = instance
             if (running != null) {
-                running.applyState(title, isPlaying, isMuted, isRepeat, artworkUrl)
+                running.applyState(title, subtitle, isPlaying, isMuted, isRepeat, artworkUrl)
                 return
             }
             val intent = Intent(context, ParrotMediaService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_SUBTITLE, subtitle)
                 putExtra(EXTRA_PLAYING, isPlaying)
                 putExtra(EXTRA_MUTED, isMuted)
                 putExtra(EXTRA_REPEAT, isRepeat)
@@ -134,20 +138,23 @@ class ParrotMediaService : Service() {
             else -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
                     ?: "Reproducción en segundo plano"
+                val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() }
+                    ?: "Parrot Browser"
                 val isPlaying = intent?.getBooleanExtra(EXTRA_PLAYING, true) ?: true
                 val isMuted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
                 val isRepeat = intent?.getBooleanExtra(EXTRA_REPEAT, false) ?: false
                 val artworkUrl = intent?.getStringExtra(EXTRA_ARTWORK_URL).orEmpty()
                 ensureChannel()
                 fullTitle = title
+                currentSubtitle = subtitle
                 currentPlaying = isPlaying
                 currentMuted = isMuted
                 currentRepeat = isRepeat
                 if (artworkUrl != currentArtworkUrl) {
                     loadArtworkIfNeeded(artworkUrl)
                 }
-                updateMediaSessionState(title, isPlaying)
-                startForeground(NOTIF_ID, buildMediaNotification(title, isPlaying, isMuted, isRepeat))
+                updateMediaSessionState(title, subtitle, isPlaying)
+                startForeground(NOTIF_ID, buildMediaNotification(title, subtitle, isPlaying, isMuted, isRepeat))
             }
         }
         return START_STICKY
@@ -155,6 +162,7 @@ class ParrotMediaService : Service() {
 
     private fun applyState(
         title: String,
+        subtitle: String,
         isPlaying: Boolean,
         isMuted: Boolean,
         isRepeat: Boolean,
@@ -162,11 +170,13 @@ class ParrotMediaService : Service() {
     ) {
         mainHandler.post {
             val clean = title.takeIf { it.isNotBlank() } ?: fullTitle
+            val cleanSub = subtitle.takeIf { it.isNotBlank() } ?: currentSubtitle
             val artChanged = artworkUrl != currentArtworkUrl
-            if (clean == fullTitle && isPlaying == currentPlaying && isMuted == currentMuted && isRepeat == currentRepeat && !artChanged) {
+            if (clean == fullTitle && cleanSub == currentSubtitle && isPlaying == currentPlaying && isMuted == currentMuted && isRepeat == currentRepeat && !artChanged) {
                 return@post
             }
             fullTitle = clean
+            currentSubtitle = cleanSub
             currentPlaying = isPlaying
             currentMuted = isMuted
             currentRepeat = isRepeat
@@ -203,16 +213,16 @@ class ParrotMediaService : Service() {
 
     private fun pushNotificationUpdate(displayTitle: String) {
         ensureChannel()
-        updateMediaSessionState(displayTitle, currentPlaying)
+        updateMediaSessionState(displayTitle, currentSubtitle, currentPlaying)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildMediaNotification(displayTitle, currentPlaying, currentMuted, currentRepeat))
+        nm.notify(NOTIF_ID, buildMediaNotification(displayTitle, currentSubtitle, currentPlaying, currentMuted, currentRepeat))
     }
 
-    private fun updateMediaSessionState(title: String, isPlaying: Boolean) {
+    private fun updateMediaSessionState(title: String, subtitle: String, isPlaying: Boolean) {
         val session = mediaSession ?: return
         val metaBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, "Parrot")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle.ifBlank { "Parrot Browser" })
         currentArtworkBitmap?.let { bmp ->
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, bmp)
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
@@ -265,6 +275,7 @@ class ParrotMediaService : Service() {
 
     private fun buildMediaNotification(
         title: String,
+        subtitle: String,
         isPlaying: Boolean,
         isMuted: Boolean,
         isRepeat: Boolean
@@ -315,31 +326,19 @@ class ParrotMediaService : Service() {
             broadcastActionPending(MainActivity.ACTION_MEDIA_MUTE, 15)
         ).build()
 
-        val statusLine = buildString {
-            append(if (isPlaying) "Reproduciendo" else "En pausa")
-            append(" · ")
-            append(if (isMuted) "Silenciado" else "Sonido")
-            append(" · ")
-            append(if (isRepeat) "Repetición" else "Auto")
+        val subText = subtitle.ifBlank {
+            if (isPlaying) "Reproduciendo en Parrot" else "En pausa · Parrot"
         }
 
-        val customView = RemoteViews(packageName, R.layout.notification_media_marquee).apply {
-            setTextViewText(R.id.notif_song_title, title)
-            setBoolean(R.id.notif_song_title, "setSelected", true)
-            setTextViewText(R.id.notif_song_status, statusLine)
-        }
-
-        val mediaStyle = Notification.DecoratedMediaCustomViewStyle()
+        val mediaStyle = Notification.MediaStyle()
             .setMediaSession(mediaSession?.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
 
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_parrot)
             .setContentTitle(title)
-            .setContentText(statusLine)
+            .setContentText(subText)
             .setContentIntent(openPending)
-            .setCustomContentView(customView)
-            .setCustomBigContentView(customView)
             .setStyle(mediaStyle)
             .addAction(prevAction)
             .addAction(playPauseAction)

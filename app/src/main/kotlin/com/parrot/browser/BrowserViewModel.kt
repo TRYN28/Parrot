@@ -251,16 +251,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         installBundledAdDockIfNeeded(application)
-        ParrotMusicServer.start(application) { title, artist, url, platform, playing ->
+        ParrotMusicServer.start(application) { title, artist, url, platform, thumbnail, playing ->
             if (title.isNotBlank()) {
-                if (playing && _uiState.value.discordActivityEnabled) {
-                    val label = if (artist.isNotBlank()) "$title — $artist · $platform" else "$title · $platform"
-                    ParrotMediaService.start(application, label)
+                val sub = if (artist.isNotBlank()) "$artist · $platform" else platform
+                lastIntegratedMusicTitle = title
+                lastIntegratedMusicSubtitle = sub
+                lastIntegratedMusicArtwork = thumbnail
+                lastIntegratedMusicUrl = url
+                _uiState.update { it.copy(hasActiveMedia = true, isPipPlaying = playing) }
+                val s = _uiState.value
+                if (s.backgroundPlaybackEnabled) {
+                    ParrotMediaService.update(
+                        context = application,
+                        title = title,
+                        isPlaying = playing,
+                        isMuted = s.isMediaMuted,
+                        isRepeat = s.isRepeatEnabled,
+                        artworkUrl = thumbnail,
+                        subtitle = sub
+                    )
                 }
-                val wh = _uiState.value.discordWebhookUrl
+                val wh = s.discordWebhookUrl
                 if (playing && wh.isNotBlank()) {
                     viewModelScope.launch(Dispatchers.IO) {
-                        ParrotDiscordListenSync.postDiscordWebhookActivity(wh, title, platform, url, _uiState.value.listenRoomCode)
+                        ParrotDiscordListenSync.postDiscordWebhookActivity(wh, title, platform, url, s.listenRoomCode)
                     }
                 }
             }
@@ -1497,13 +1511,35 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         wv.evaluateJavascript(js, null)
     }
 
+    @Volatile private var lastIntegratedMusicTitle: String = ""
+    @Volatile private var lastIntegratedMusicSubtitle: String = ""
+    @Volatile private var lastIntegratedMusicArtwork: String = ""
+    @Volatile private var lastIntegratedMusicUrl: String = ""
+
+    private fun resolveMediaWebView(): WebView? {
+        val active = webViews[_uiState.value.activeTabId]
+        val activeUrl = _uiState.value.activeTab.url
+        if (active != null && (activeUrl.contains("127.0.0.1:${ParrotMusicServer.PORT}") || activeUrl.contains("youtube.com") || activeUrl.contains("spotify.com"))) {
+            return active
+        }
+        val musicTab = _uiState.value.tabs.firstOrNull { it.url.contains("127.0.0.1:${ParrotMusicServer.PORT}") }
+        if (musicTab != null) {
+            webViews[musicTab.id]?.let { return it }
+        }
+        return active
+    }
+
     fun playActiveMediaNow() {
-        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val wv = resolveMediaWebView() ?: return
         requestMediaAudioFocus()
         wv.onResume()
         wv.resumeTimers()
         val js = """
             (function(){
+              if (typeof window.parrotMusicAction === 'function') {
+                window.parrotMusicAction('play');
+                return;
+              }
               if (!HTMLMediaElement.prototype.__parrotPausePatched) {
                 HTMLMediaElement.prototype.__parrotPausePatched = true;
                 var origPause = HTMLMediaElement.prototype.pause;
@@ -1539,9 +1575,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun pauseActiveMediaNow() {
-        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val wv = resolveMediaWebView() ?: return
         val js = """
             (function(){
+              if (typeof window.parrotMusicAction === 'function') {
+                window.parrotMusicAction('pause');
+                return;
+              }
               window.__parrotKeepPlaying = false;
               window.__parrotAllowPause = true;
               var vids = Array.from(document.querySelectorAll('video,audio'));
@@ -1574,9 +1614,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun nextMediaTrack() {
-        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val wv = resolveMediaWebView() ?: return
+        wv.onResume()
+        wv.resumeTimers()
         val js = """
             (function(){
+              if (typeof window.parrotMusicAction === 'function') {
+                window.parrotMusicAction('next');
+                return;
+              }
               var selectors = [
                 '.ytp-next-button',
                 'a.ytp-next-button',
@@ -1606,9 +1652,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun previousMediaTrack() {
-        val wv = webViews[_uiState.value.activeTabId] ?: return
+        val wv = resolveMediaWebView() ?: return
+        wv.onResume()
+        wv.resumeTimers()
         val js = """
             (function(){
+              if (typeof window.parrotMusicAction === 'function') {
+                window.parrotMusicAction('prev');
+                return;
+              }
               var v = document.querySelector('video,audio');
               if (v && v.currentTime > 4) {
                 v.currentTime = 0;
@@ -1682,19 +1734,38 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun syncMediaNotification() {
         val s = _uiState.value
         if (s.backgroundPlaybackEnabled && s.hasActiveMedia) {
-            val platform = ParrotDiscordListenSync.detectPlatform(s.activeTab.url)
-            val richTitle = if (s.discordActivityEnabled && platform != "Parrot Browser") {
-                "${s.activeTab.title} · $platform"
-            } else s.activeTab.title
-            ParrotMediaService.update(
-                context = getApplication(),
-                title = richTitle,
-                isPlaying = s.isPipPlaying,
-                isMuted = s.isMediaMuted,
-                isRepeat = s.isRepeatEnabled,
-                artworkUrl = extractYoutubeArtworkUrl(s.activeTab.url)
-            )
-            broadcastAndroidListenActivityIfNeeded(s.activeTab.url, s.activeTab.title, s.isPipPlaying)
+            val isIntegrated = s.activeTab.url.contains("127.0.0.1:${ParrotMusicServer.PORT}") ||
+                (lastIntegratedMusicTitle.isNotBlank() && s.tabs.any { it.url.contains("127.0.0.1:${ParrotMusicServer.PORT}") } && !s.activeTab.url.contains("youtube.com"))
+            if (isIntegrated && lastIntegratedMusicTitle.isNotBlank()) {
+                ParrotMediaService.update(
+                    context = getApplication(),
+                    title = lastIntegratedMusicTitle,
+                    isPlaying = s.isPipPlaying,
+                    isMuted = s.isMediaMuted,
+                    isRepeat = s.isRepeatEnabled,
+                    artworkUrl = lastIntegratedMusicArtwork,
+                    subtitle = lastIntegratedMusicSubtitle
+                )
+                broadcastAndroidListenActivityIfNeeded(lastIntegratedMusicUrl, lastIntegratedMusicTitle, s.isPipPlaying)
+            } else {
+                val platform = ParrotDiscordListenSync.detectPlatform(s.activeTab.url)
+                val cleanTitle = s.activeTab.title
+                    .removeSuffix(" - YouTube")
+                    .removeSuffix(" - YouTube Music")
+                    .trim()
+                    .ifBlank { s.activeTab.title }
+                val sub = if (platform != "Parrot Browser") platform else "Parrot Browser"
+                ParrotMediaService.update(
+                    context = getApplication(),
+                    title = cleanTitle,
+                    isPlaying = s.isPipPlaying,
+                    isMuted = s.isMediaMuted,
+                    isRepeat = s.isRepeatEnabled,
+                    artworkUrl = extractYoutubeArtworkUrl(s.activeTab.url),
+                    subtitle = sub
+                )
+                broadcastAndroidListenActivityIfNeeded(s.activeTab.url, cleanTitle, s.isPipPlaying)
+            }
         } else {
             ParrotMediaService.stop(getApplication())
         }
