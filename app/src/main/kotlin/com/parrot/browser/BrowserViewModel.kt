@@ -3228,7 +3228,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigateActiveTab(rawInput: String) {
-        val resolved = RustCore.resolveInput(rawInput, _uiState.value.searchEngine.key)
+        val low = rawInput.trim().lowercase()
+        val resolved = when (low) {
+            "parrot://youtube", "parrot://yt" -> "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=youtube"
+            "parrot://ytmusic", "parrot://youtubemusic" -> "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=ytmusic"
+            "parrot://spotify" -> "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=spotify"
+            else -> RustCore.resolveInput(rawInput, _uiState.value.searchEngine.key)
+        }
         val tabId = _uiState.value.activeTabId
         _uiState.update { state ->
             state.copy(
@@ -4531,7 +4537,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         val url = "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=$m"
         setOverlay(BrowserOverlay.NONE)
-        openExternalLink(url)
+        val existing = _uiState.value.tabs.firstOrNull { it.url == url }
+        if (existing != null) {
+            selectTab(existing.id)
+        } else {
+            openExternalLink(url)
+        }
     }
 
     fun leaveListenRoom() {

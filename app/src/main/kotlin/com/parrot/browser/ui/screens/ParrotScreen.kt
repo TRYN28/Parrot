@@ -172,7 +172,15 @@ fun ParrotBrowserScreen(
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val activeTab = state.activeTab
-    var addressValue by remember(activeTab.id) { mutableStateOf(TextFieldValue(activeTab.url)) }
+    val displayUrl = remember(activeTab.url) {
+        when {
+            activeTab.url.contains("127.0.0.1:${com.parrot.browser.ParrotMusicServer.PORT}/player?mode=youtube") -> "parrot://youtube"
+            activeTab.url.contains("127.0.0.1:${com.parrot.browser.ParrotMusicServer.PORT}/player?mode=ytmusic") -> "parrot://ytmusic"
+            activeTab.url.contains("127.0.0.1:${com.parrot.browser.ParrotMusicServer.PORT}/player?mode=spotify") -> "parrot://spotify"
+            else -> activeTab.url
+        }
+    }
+    var addressValue by remember(activeTab.id) { mutableStateOf(TextFieldValue(displayUrl)) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var chromeMenuExpanded by remember { mutableStateOf(false) }
     var adDockMenuExpanded by remember { mutableStateOf(false) }
@@ -182,9 +190,9 @@ fun ParrotBrowserScreen(
         viewModel.refreshDefaultBrowserStatus()
     }
 
-    LaunchedEffect(activeTab.url, activeTab.id) {
+    LaunchedEffect(displayUrl, activeTab.id) {
         if (!omniboxFocused) {
-            addressValue = TextFieldValue(activeTab.url)
+            addressValue = TextFieldValue(displayUrl)
         }
     }
 
