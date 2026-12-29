@@ -2721,6 +2721,12 @@ private fun ParrotAndroidHomeScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             )
+            LaunchedEffect(Unit) {
+                viewModel.ensureFaviconsForDomains(listOf("youtube.com", "music.youtube.com", "open.spotify.com"))
+            }
+            val ytFav = state.homeFavicons["youtube.com"]
+            val ytmFav = state.homeFavicons["music.youtube.com"]
+            val spFav = state.homeFavicons["open.spotify.com"]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2735,14 +2741,12 @@ private fun ParrotAndroidHomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFFFF0000)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VectorIcons.PlayTriangle, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    if (ytFav != null) {
+                        Image(bitmap = ytFav, contentDescription = "YouTube", modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)))
+                    } else {
+                        Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF0000)), contentAlignment = Alignment.Center) {
+                            Icon(VectorIcons.PlayTriangle, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
                     }
                     Text("YouTube", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -2756,14 +2760,12 @@ private fun ParrotAndroidHomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFF0033)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VectorIcons.PlayTriangle, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    if (ytmFav != null) {
+                        Image(bitmap = ytmFav, contentDescription = "YouTube Music", modifier = Modifier.size(34.dp).clip(CircleShape))
+                    } else {
+                        Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFFF0033)), contentAlignment = Alignment.Center) {
+                            Icon(VectorIcons.PlayTriangle, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
                     }
                     Text("YT Music", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -2777,14 +2779,12 @@ private fun ParrotAndroidHomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1ED760)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(VectorIcons.Headphones, contentDescription = null, tint = Color(0xFF050505), modifier = Modifier.size(16.dp))
+                    if (spFav != null) {
+                        Image(bitmap = spFav, contentDescription = "Spotify", modifier = Modifier.size(34.dp).clip(CircleShape))
+                    } else {
+                        Box(modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF1ED760)), contentAlignment = Alignment.Center) {
+                            Icon(VectorIcons.Headphones, contentDescription = null, tint = Color(0xFF050505), modifier = Modifier.size(16.dp))
+                        }
                     }
                     Text("Spotify", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

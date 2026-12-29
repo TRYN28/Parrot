@@ -61,6 +61,8 @@ object ParrotMusicServer {
         val artist: String,
         val duration: String,
         val durationSecs: Double,
+        val viewsText: String,
+        val viewsNum: Long,
         val thumbnail: String,
         val isOfficial: Boolean,
         val shareUrl: String,
@@ -73,12 +75,31 @@ object ParrotMusicServer {
             put("album", "")
             put("duration", duration)
             put("duration_secs", durationSecs)
+            put("views_text", viewsText)
+            put("views_num", viewsNum)
             put("thumbnail", thumbnail)
             put("is_official", isOfficial)
             put("has_video", true)
             put("source", mode)
             put("share_url", shareUrl)
             put("score", score)
+        }
+    }
+
+    private fun parseViewsCount(s: String): Long {
+        val low = s.lowercase(Locale.ROOT).replace(',', '.')
+        val numStr = buildString {
+            for (ch in low) {
+                if (ch.isDigit() || ch == '.') append(ch)
+                else if (isNotEmpty()) break
+            }
+        }
+        val base = numStr.toDoubleOrNull() ?: return 0L
+        return when {
+            low.contains("mil millones") || low.contains("b views") -> (base * 1_000_000_000.0).toLong()
+            low.contains(" m") || low.contains("m ") || low.contains("mill") || low.contains("m views") -> (base * 1_000_000.0).toLong()
+            low.contains(" k") || low.contains("k ") || low.contains("mil ") || low.contains("k views") -> (base * 1_000.0).toLong()
+            else -> base.toLong()
         }
     }
 
@@ -216,13 +237,13 @@ object ParrotMusicServer {
                 } else {
                     "https://music.youtube.com/watch?v=$vid"
                 }
-                all.add(TrackItem(vid, title, artist, dur, durSecs, thumb, true, share, sc0 + 28))
+                all.add(TrackItem(vid, title, artist, dur, durSecs, "", 500_000L, thumb, true, share, sc0 + 28))
             }
         }
 
-        // 2. YouTube InnerTube WEB official audio fallback/enrichment
+        // 2. YouTube InnerTube WEB (popularity-first for mode=youtube, official audio for music)
         runCatching {
-            val boosted = if (query.contains("official", true) || query.contains("oficial", true)) query else "$query official audio"
+            val boosted = if (mode == "youtube" || query.contains("official", true) || query.contains("oficial", true)) query else "$query official audio"
             val payload = JSONObject().apply {
                 put("context", JSONObject().put("client", JSONObject().apply {
                     put("clientName", "WEB")
@@ -245,7 +266,7 @@ object ParrotMusicServer {
             conn.disconnect()
             val vrs = mutableListOf<JSONObject>()
             collectByKey(JSONObject(body), "videoRenderer", vrs)
-            for (vr in vrs.take(14)) {
+            for (vr in vrs.take(24)) {
                 val vid = vr.optString("videoId", "")
                 if (vid.length != 11) continue
                 val title = vr.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "")?.trim().orEmpty()
@@ -253,23 +274,47 @@ object ParrotMusicServer {
                 val artistRaw = vr.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "YouTube")?.trim().orEmpty()
                 val dur = vr.optJSONObject("lengthText")?.optString("simpleText", "3:30")?.trim().orEmpty().ifBlank { "3:30" }
                 val durSecs = parseDurationSecs(dur)
-                val (sc, off) = scoreTrack(query, title, artistRaw, durSecs)
+                val viewsText = vr.optJSONObject("shortViewCountText")?.optString("simpleText", "").orEmpty()
+                    .ifBlank { vr.optJSONObject("viewCountText")?.optString("simpleText", "").orEmpty() }
+                val viewsNum = parseViewsCount(viewsText)
+                val (sc, off) = if (mode == "youtube") {
+                    var s = 20
+                    when {
+                        viewsNum >= 10_000_000L -> s += 95
+                        viewsNum >= 1_000_000L -> s += 80
+                        viewsNum >= 200_000L -> s += 62
+                        viewsNum >= 50_000L -> s += 44
+                        viewsNum >= 10_000L -> s += 24
+                        viewsNum in 1L..1999L -> s -= 40
+                    }
+                    query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 2 }.forEach { tok ->
+                        if (title.lowercase(Locale.ROOT).contains(tok)) s += 16
+                        if (artistRaw.lowercase(Locale.ROOT).contains(tok)) s += 12
+                    }
+                    s to (viewsNum >= 200_000L)
+                } else {
+                    val (s0, o0) = scoreTrack(query, title, artistRaw, durSecs)
+                    (if (viewsNum >= 1_000_000L) s0 + 18 else s0) to o0
+                }
                 val artist = artistRaw.removeSuffix(" - Topic")
                 val share = if (mode == "spotify") {
                     "https://open.spotify.com/search/${URLEncoder.encode("$title $artist", "UTF-8")}"
+                } else if (mode == "youtube") {
+                    "https://www.youtube.com/watch?v=$vid"
                 } else {
                     "https://music.youtube.com/watch?v=$vid"
                 }
-                all.add(TrackItem(vid, title, artist, dur, durSecs, "https://i.ytimg.com/vi/$vid/hqdefault.jpg", off, share, sc))
+                all.add(TrackItem(vid, title, artist, dur, durSecs, viewsText, viewsNum, "https://i.ytimg.com/vi/$vid/hqdefault.jpg", off, share, sc))
             }
         }
 
         val best = LinkedHashMap<String, TrackItem>()
         for (tr in all) {
+            if (mode == "youtube" && tr.viewsText.isEmpty() && tr.viewsNum == 500_000L) continue
             val ex = best[tr.id]
             if (ex == null || tr.score > ex.score) best[tr.id] = tr
         }
-        return best.values.sortedByDescending { it.score }.take(18)
+        return best.values.sortedWith(compareByDescending<TrackItem> { it.score }.thenByDescending { it.viewsNum }).take(22)
     }
 
     private fun resolveStreamInfoJson(videoId: String): JSONObject {
@@ -613,8 +658,26 @@ object ParrotMusicServer {
                     }
                     "/api/account" -> {
                         val svc = (params["service"] ?: "youtube").lowercase(Locale.ROOT)
-                        val found = accountStore[svc]
+                        var found = accountStore[svc]
                             ?: if (svc == "ytmusic") accountStore["youtube"] else if (svc == "youtube") accountStore["ytmusic"] else null
+                        if (found == null) {
+                            // Auto-detect real logged-in session cookies directly from Android WebView CookieManager!
+                            val cm = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull()
+                            if (svc == "spotify") {
+                                val ck = cm?.getCookie("https://open.spotify.com").orEmpty()
+                                if (ck.contains("sp_dc=") || ck.contains("sp_key=") || ck.contains("sp_t=")) {
+                                    found = JSONObject().put("connected", true).put("service", "spotify").put("name", "Spotify Conectado").toString()
+                                    accountStore["spotify"] = found
+                                }
+                            } else {
+                                val ck = cm?.getCookie("https://www.youtube.com").orEmpty()
+                                if (ck.contains("SAPISID=") || ck.contains("SID=") || ck.contains("LOGIN_INFO=")) {
+                                    found = JSONObject().put("connected", true).put("service", svc).put("name", "Cuenta YouTube").toString()
+                                    accountStore["youtube"] = found
+                                    accountStore["ytmusic"] = found
+                                }
+                            }
+                        }
                         sendHttp(out, "200 OK", "application/json; charset=utf-8", (found ?: "{\"connected\":false}").toByteArray())
                     }
                     "/api/search" -> {
