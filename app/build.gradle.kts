@@ -11,8 +11,8 @@ android {
         applicationId = "com.parrot.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 77
-        versionName = "2.18.1"
+        versionCode = 78
+        versionName = "2.19.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

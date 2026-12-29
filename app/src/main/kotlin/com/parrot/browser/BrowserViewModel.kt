@@ -4529,6 +4529,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun handleIntegratedPlayerBack() {
+        val tabId = _uiState.value.activeTabId
+        val wv = webViews[tabId]
+        if (wv == null) {
+            if (_uiState.value.tabs.size > 1) closeTab(tabId) else navigateActiveTab("parrot://newtab")
+            return
+        }
+        wv.evaluateJavascript("(function(){return (typeof window.parrotHandleBack==='function'&&window.parrotHandleBack())?'1':'0';})();") { res ->
+            val handled = res?.contains("1") == true
+            if (!handled) {
+                if (_uiState.value.activeTab.canGoBack) {
+                    goBack()
+                } else if (_uiState.value.tabs.size > 1) {
+                    closeTab(tabId)
+                } else {
+                    navigateActiveTab("parrot://newtab")
+                }
+            }
+        }
+    }
+
     fun openMusicPlayer(mode: String) {
         val m = when (mode.lowercase()) {
             "youtube" -> "youtube"

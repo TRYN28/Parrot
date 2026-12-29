@@ -272,6 +272,87 @@ object ParrotMusicServer {
         return best.values.sortedByDescending { it.score }.take(18)
     }
 
+    private fun resolveStreamInfoJson(videoId: String): JSONObject {
+        if (videoId.length != 11) return JSONObject().put("ok", false)
+        runCatching {
+            val payload = JSONObject().apply {
+                put("videoId", videoId)
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "ANDROID_VR")
+                    put("clientVersion", "1.60.19")
+                    put("deviceMake", "Oculus")
+                    put("deviceModel", "Quest 3")
+                    put("osName", "Android")
+                    put("osVersion", "12L")
+                    put("androidSdkVersion", 32)
+                    put("hl", "es")
+                    put("gl", "US")
+                }))
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }.toString()
+            val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5500
+                readTimeout = 5500
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val sd = JSONObject(body).optJSONObject("streamingData")
+            if (sd != null) {
+                val qList = mutableListOf<Triple<Int, String, String>>()
+                var bestVideo = ""
+                var bestH = 0
+                val fmts = sd.optJSONArray("formats")
+                if (fmts != null) {
+                    for (i in 0 until fmts.length()) {
+                        val f = fmts.optJSONObject(i) ?: continue
+                        val u = f.optString("url", "")
+                        if (!u.startsWith("http")) continue
+                        val h = f.optInt("height", 360)
+                        val lbl = f.optString("qualityLabel", "${h}p").ifBlank { "${h}p" }
+                        qList.add(Triple(h, lbl, u))
+                        if (h >= bestH) { bestH = h; bestVideo = u }
+                    }
+                }
+                var bestAudio = ""
+                var bestBr = -1
+                val adaptive = sd.optJSONArray("adaptiveFormats")
+                if (adaptive != null) {
+                    for (i in 0 until adaptive.length()) {
+                        val f = adaptive.optJSONObject(i) ?: continue
+                        val u = f.optString("url", "")
+                        val mime = f.optString("mimeType", "")
+                        val br = f.optInt("bitrate", 0)
+                        if (u.startsWith("http") && mime.startsWith("audio/") && br > bestBr) {
+                            bestBr = br; bestAudio = u
+                        }
+                    }
+                }
+                if (bestVideo.isNotEmpty() || bestAudio.isNotEmpty()) {
+                    val qArr = JSONArray()
+                    qList.sortedByDescending { it.first }.forEach { (h, lbl, u) ->
+                        qArr.put(JSONObject().put("height", h).put("label", lbl).put("url", u))
+                    }
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("video_url", bestVideo)
+                        .put("audio_url", bestAudio)
+                        .put("qualities", qArr)
+                }
+            }
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("video_url", "/api/proxy?id=$videoId&kind=video")
+            .put("audio_url", "/api/proxy?id=$videoId&kind=audio")
+            .put("qualities", JSONArray().put(JSONObject().put("height", 720).put("label", "Auto").put("url", "/api/proxy?id=$videoId&kind=video")))
+    }
+
     private fun resolveInnerTubeVrStream(videoId: String, kind: String): String? = runCatching {
         val payload = JSONObject().apply {
             put("videoId", videoId)
@@ -549,6 +630,10 @@ object ParrotMusicServer {
                         val latino = JSONArray().apply { searchOfficialTracks("exitos latinos reggaeton pop official audio", mode).take(8).forEach { put(it.toJson(mode)) } }
                         val chill = JSONArray().apply { searchOfficialTracks("chill synthwave focus official audio", mode).take(8).forEach { put(it.toJson(mode)) } }
                         val res = JSONObject().put("quick", quick).put("latino", latino).put("chill", chill)
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/stream_info" -> {
+                        val res = resolveStreamInfoJson(params["id"].orEmpty())
                         sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
                     }
                     "/api/proxy" -> {

@@ -205,12 +205,14 @@ fun ParrotBrowserScreen(
         }
     }
 
+    val isIntegratedPlayer = activeTab.url.contains("127.0.0.1:${com.parrot.browser.ParrotMusicServer.PORT}")
     // Native Android Back button / gesture: step back cleanly instead of closing the app!
     val canHandleBack = state.sariCallActive ||
         state.activeOverlay != BrowserOverlay.NONE ||
         state.readerArticle != null ||
         state.findBarVisible ||
         state.activePopupExt != null ||
+        isIntegratedPlayer ||
         activeTab.canGoBack ||
         state.tabs.size > 1
     BackHandler(enabled = canHandleBack) {
@@ -220,6 +222,7 @@ fun ParrotBrowserScreen(
             state.readerArticle != null -> viewModel.closeReaderMode()
             state.findBarVisible -> viewModel.toggleFindBar()
             state.activePopupExt != null -> viewModel.closeExtensionPopup()
+            isIntegratedPlayer -> viewModel.handleIntegratedPlayerBack()
             activeTab.canGoBack -> viewModel.goBack()
             state.tabs.size > 1 -> viewModel.closeTab(activeTab.id)
         }
@@ -1010,8 +1013,8 @@ fun ParrotBrowserScreen(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .pointerInput(activeTab.id, activeTab.isAtTop, state.isInPipMode, state.activeOverlay) {
-                    if (state.isInPipMode || state.activeOverlay != BrowserOverlay.NONE) return@pointerInput
+                .pointerInput(activeTab.id, activeTab.isAtTop, state.isInPipMode, state.activeOverlay, isIntegratedPlayer) {
+                    if (state.isInPipMode || state.activeOverlay != BrowserOverlay.NONE || isIntegratedPlayer) return@pointerInput
                     awaitPointerEventScope {
                         var startY = 0f
                         var tracking = false
@@ -1096,7 +1099,7 @@ fun ParrotBrowserScreen(
                 }
             }
 
-            if (!state.isInPipMode && state.activeOverlay == BrowserOverlay.NONE) {
+            if (!state.isInPipMode && state.activeOverlay == BrowserOverlay.NONE && !isIntegratedPlayer) {
                 PullToRefreshDefaults.Indicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,
