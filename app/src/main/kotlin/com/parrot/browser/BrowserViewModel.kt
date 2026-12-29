@@ -4524,7 +4524,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openMusicPlayer(mode: String) {
-        val m = if (mode.equals("spotify", ignoreCase = true)) "spotify" else "ytmusic"
+        val m = when (mode.lowercase()) {
+            "youtube" -> "youtube"
+            "spotify" -> "spotify"
+            else -> "ytmusic"
+        }
         val url = "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=$m"
         setOverlay(BrowserOverlay.NONE)
         openExternalLink(url)

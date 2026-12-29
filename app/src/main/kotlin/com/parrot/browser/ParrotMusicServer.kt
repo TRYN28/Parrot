@@ -27,6 +27,7 @@ object ParrotMusicServer {
     private val started = AtomicBoolean(false)
     private val pool = Executors.newCachedThreadPool()
     private val streamCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val accountStore = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var appContext: Context? = null
@@ -271,11 +272,85 @@ object ParrotMusicServer {
         return best.values.sortedByDescending { it.score }.take(18)
     }
 
+    private fun resolveInnerTubeVrStream(videoId: String, kind: String): String? = runCatching {
+        val payload = JSONObject().apply {
+            put("videoId", videoId)
+            put("context", JSONObject().put("client", JSONObject().apply {
+                put("clientName", "ANDROID_VR")
+                put("clientVersion", "1.60.19")
+                put("deviceMake", "Oculus")
+                put("deviceModel", "Quest 3")
+                put("osName", "Android")
+                put("osVersion", "12L")
+                put("androidSdkVersion", 32)
+                put("hl", "es")
+                put("gl", "US")
+            }))
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }.toString()
+        val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 6000
+            readTimeout = 6000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip")
+        }
+        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        conn.disconnect()
+        val sd = JSONObject(body).optJSONObject("streamingData") ?: return@runCatching null
+        if (kind == "video") {
+            val fmts = sd.optJSONArray("formats")
+            if (fmts != null) {
+                var bestUrl: String? = null
+                var bestH = -1
+                for (i in 0 until fmts.length()) {
+                    val f = fmts.optJSONObject(i) ?: continue
+                    val u = f.optString("url", "")
+                    val h = f.optInt("height", 0)
+                    if (u.startsWith("http") && h > bestH) { bestH = h; bestUrl = u }
+                }
+                if (bestUrl != null) return@runCatching bestUrl
+            }
+        }
+        val adaptive = sd.optJSONArray("adaptiveFormats")
+        if (adaptive != null) {
+            var bestMp4: String? = null
+            var bestMp4Br = -1
+            var bestAny: String? = null
+            var bestAnyBr = -1
+            for (i in 0 until adaptive.length()) {
+                val f = adaptive.optJSONObject(i) ?: continue
+                val u = f.optString("url", "")
+                val mime = f.optString("mimeType", "")
+                val br = f.optInt("bitrate", 0)
+                if (u.startsWith("http") && mime.startsWith("audio/mp4") && br > bestMp4Br) {
+                    bestMp4Br = br; bestMp4 = u
+                }
+                if (u.startsWith("http") && mime.startsWith("audio/") && br > bestAnyBr) {
+                    bestAnyBr = br; bestAny = u
+                }
+            }
+            if (bestMp4 != null) return@runCatching bestMp4
+            if (bestAny != null) return@runCatching bestAny
+        }
+        val fmts = sd.optJSONArray("formats")
+        if (fmts != null && fmts.length() > 0) {
+            fmts.optJSONObject(0)?.optString("url", "")?.takeIf { it.startsWith("http") }
+        } else null
+    }.getOrNull()
+
     private fun resolveStreamUrl(videoId: String, kind: String): String? {
         if (videoId.length != 11) return null
         val key = "$videoId:$kind"
         streamCache[key]?.let { (u, ts) ->
             if (System.currentTimeMillis() - ts < 900_000L) return u
+        }
+        resolveInnerTubeVrStream(videoId, kind)?.let { direct ->
+            streamCache[key] = direct to System.currentTimeMillis()
+            return direct
         }
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
         val fmt = if (kind == "video") "best[ext=mp4][height<=720]/best[ext=mp4]/best" else "bestaudio[ext=m4a]/bestaudio/best"
@@ -437,9 +512,29 @@ object ParrotMusicServer {
                 val params = parseQuery(rawPath.substringAfter("?", ""))
                 when (path) {
                     "/", "/player" -> {
-                        val html = appContext?.assets?.open("music_player.html")?.use { it.readBytes() }
-                            ?: "<h1>Parrot Music</h1>".toByteArray()
+                        val mode = params["mode"] ?: "ytmusic"
+                        val assetName = when (mode) {
+                            "youtube" -> "player_youtube.html"
+                            "spotify" -> "player_spotify.html"
+                            else -> "player_ytmusic.html"
+                        }
+                        val html = appContext?.assets?.open(assetName)?.use { it.readBytes() }
+                            ?: "<h1>Parrot Player</h1>".toByteArray()
                         sendHttp(out, "200 OK", "text/html; charset=utf-8", html)
+                    }
+                    "/api/account_sync" -> {
+                        runCatching {
+                            val v = JSONObject(bodyChars)
+                            val svc = v.optString("service", "youtube").lowercase(Locale.ROOT)
+                            accountStore[svc] = bodyChars
+                        }
+                        sendHttp(out, "200 OK", "application/json", "{\"ok\":true}".toByteArray())
+                    }
+                    "/api/account" -> {
+                        val svc = (params["service"] ?: "youtube").lowercase(Locale.ROOT)
+                        val found = accountStore[svc]
+                            ?: if (svc == "ytmusic") accountStore["youtube"] else if (svc == "youtube") accountStore["ytmusic"] else null
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", (found ?: "{\"connected\":false}").toByteArray())
                     }
                     "/api/search" -> {
                         val q = params["q"].orEmpty()
