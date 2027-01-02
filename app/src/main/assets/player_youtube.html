@@ -131,11 +131,12 @@
     .watch-view.theater { grid-template-columns: 1fr !important; }
     .watch-view.theater .ytp-box { max-height: 78dvh; border-radius: 0; }
     .ytp-box { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; user-select: none; }
+    .ytp-box:fullscreen, .ytp-box:-webkit-full-screen { width: 100vw !important; height: 100vh !important; max-height: 100vh !important; aspect-ratio: auto !important; border-radius: 0 !important; }
     .ytp-box video { width: 100%; height: 100%; object-fit: contain; background: #000; }
     .ytp-spinner { position: absolute; inset: 0; display: none; place-items: center; background: rgba(0,0,0,.3); pointer-events: none; z-index: 6; }
     .ytp-spinner.show { display: grid; }
     .ytp-spinner span { width: 42px; height: 42px; border-radius: 50%; border: 3.5px solid rgba(255,255,255,.22); border-top-color: var(--red); animation: spin .75s linear infinite; }
-    .ytp-cc-box { position: absolute; left: 50%; bottom: 68px; transform: translateX(-50%); max-width: 82%; padding: 4px 10px; border-radius: 4px; background: rgba(8,8,8,.78); color: #fff; font-size: 16px; font-weight: 500; text-align: center; line-height: 1.35; pointer-events: none; z-index: 6; display: none; }
+    .ytp-cc-box { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: 82%; padding: 4px 10px; border-radius: 4px; background: rgba(8,8,8,.82); color: #fff; font-size: 16px; font-weight: 500; text-align: center; line-height: 1.35; pointer-events: none; z-index: 6; display: none; }
     .ytp-cc-box.show { display: block; }
     .ytp-seek-badge { position: absolute; top: 50%; transform: translateY(-50%); padding: 9px 15px; border-radius: 999px; background: rgba(0,0,0,.74); color: #fff; font-size: 13.5px; font-weight: 700; opacity: 0; pointer-events: none; z-index: 7; }
     .ytp-seek-badge.left { left: 14%; }
@@ -143,15 +144,49 @@
     .ytp-seek-badge.show { animation: seekPop .65s var(--ease) forwards; }
 
     .ytp-overlay {
-      position: absolute; inset: 0; z-index: 5;
-      background: linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 28%, rgba(0,0,0,0) 68%, rgba(0,0,0,.85) 100%);
+      position: absolute; inset: 0; z-index: 8;
+      background: linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 26%, rgba(0,0,0,0) 68%, rgba(0,0,0,.88) 100%);
       display: flex; flex-direction: column; justify-content: space-between; padding: 10px 14px;
-      opacity: 1; transition: opacity .2s ease;
+      opacity: 1; transition: opacity .18s ease;
     }
     .ytp-overlay.hidden { opacity: 0; pointer-events: none; }
-    .ytp-bottom { display: flex; flex-direction: column; gap: 6px; }
-    .ytp-scrub { width: 100%; height: 4px; accent-color: var(--red); cursor: pointer; }
-    .ytp-scrub:hover { height: 6px; }
+    .ytp-bottom { display: flex; flex-direction: column; gap: 4px; }
+
+    /* Authentic YouTube Red Progress Bar with Buffered Track & Hover Time Tooltip */
+    .ytp-prog-wrap { position: relative; width: 100%; height: 16px; display: flex; align-items: center; cursor: pointer; }
+    .ytp-prog-bg { position: relative; width: 100%; height: 3.5px; background: rgba(255,255,255,.25); border-radius: 2px; transition: height .12s ease; }
+    .ytp-prog-wrap:hover .ytp-prog-bg { height: 5.5px; }
+    .ytp-prog-buf { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: rgba(255,255,255,.45); border-radius: 2px; }
+    .ytp-prog-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: var(--red); border-radius: 2px; }
+    .ytp-prog-dot { position: absolute; right: -6px; top: 50%; transform: translateY(-50%) scale(0); width: 13px; height: 13px; border-radius: 50%; background: var(--red); transition: transform .12s ease; }
+    .ytp-prog-wrap:hover .ytp-prog-dot { transform: translateY(-50%) scale(1); }
+    .ytp-tooltip { position: absolute; bottom: 20px; transform: translateX(-50%); padding: 3px 7px; border-radius: 4px; background: rgba(15,15,15,.92); color: #fff; font-size: 11.5px; font-weight: 700; pointer-events: none; display: none; white-space: nowrap; }
+    .ytp-prog-wrap:hover .ytp-tooltip { display: block; }
+
+    /* Authentic YouTube In-Player Settings Popup (visible in Normal, Theater AND Fullscreen!) */
+    .ytp-settings-popup {
+      position: absolute; right: 12px; bottom: 60px; z-index: 20;
+      width: 268px; max-height: calc(100% - 84px); overflow-y: auto;
+      background: rgba(24,24,24,.94); backdrop-filter: blur(12px);
+      border-radius: 12px; padding: 8px 0;
+      box-shadow: 0 12px 34px rgba(0,0,0,.78);
+      display: none; flex-direction: column;
+    }
+    .ytp-settings-popup.open { display: flex; }
+    .ytp-menu-hdr { display: flex; align-items: center; gap: 10px; padding: 8px 14px 10px; border-bottom: 1px solid rgba(255,255,255,.12); font-size: 13.5px; font-weight: 700; cursor: pointer; }
+    .ytp-menu-hdr:hover { background: rgba(255,255,255,.08); }
+    .ytp-menu-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 13px; color: #f1f1f1; text-align: left; }
+    .ytp-menu-row:hover { background: rgba(255,255,255,.11); }
+    .ytp-menu-row .val { color: #bbb; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+    .ytp-menu-row .chk { width: 16px; color: #fff; font-weight: 800; }
+    .ytp-switch { width: 32px; height: 16px; border-radius: 99px; background: rgba(255,255,255,.28); position: relative; transition: background-color .16s ease; flex-shrink: 0; }
+    .ytp-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .16s ease; }
+    .ytp-switch.on { background: var(--red); }
+    .ytp-switch.on::after { transform: translateX(16px); }
+    .ytp-stats-box { position: absolute; left: 14px; top: 14px; z-index: 18; background: rgba(15,15,15,.86); border-radius: 8px; padding: 10px 13px; font-size: 11.5px; line-height: 1.55; color: #e5e5e5; font-family: ui-monospace, Consolas, monospace; display: none; min-width: 240px; }
+    .ytp-stats-box.open { display: block; }
+    .ytp-fs-toast { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 25; background: rgba(20,20,20,.9); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+    .ytp-fs-toast.show { opacity: 1; }
     .ytp-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .ytp-bar-group { display: flex; align-items: center; gap: 4px; }
     .ytp-ctl { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #fff; }
@@ -328,6 +363,9 @@
             <audio id="ytAudio" preload="auto" style="display:none;"></audio>
             <div class="ytp-spinner" id="ytpSpinner"><span></span></div>
             <div class="ytp-cc-box" id="ytpCcBox"></div>
+            <div class="ytp-stats-box" id="ytpStatsBox"></div>
+            <div class="ytp-fs-toast" id="ytpFsToast"></div>
+            <div class="ytp-settings-popup" id="ytpSettingsPopup"></div>
             <span class="ytp-seek-badge left" id="seekLeftBadge">-10 s</span>
             <span class="ytp-seek-badge right" id="seekRightBadge">+10 s</span>
             <div class="ytp-overlay" id="ytpOverlay">
@@ -336,7 +374,13 @@
                 <span id="ytpQualChip" style="font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.65);">Auto</span>
               </div>
               <div class="ytp-bottom">
-                <input type="range" class="ytp-scrub" id="ytpScrub" min="0" max="100" value="0" />
+                <div class="ytp-prog-wrap" id="ytpProgWrap">
+                  <div class="ytp-tooltip" id="ytpTooltip">0:00</div>
+                  <div class="ytp-prog-bg">
+                    <div class="ytp-prog-buf" id="ytpProgBuf"></div>
+                    <div class="ytp-prog-fill" id="ytpProgFill"><span class="ytp-prog-dot"></span></div>
+                  </div>
+                </div>
                 <div class="ytp-bar">
                   <div class="ytp-bar-group">
                     <button class="ytp-ctl" id="ytpPlay" title="Reproducir / Pausar (K)"><svg id="ytpPlayIco" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
@@ -346,8 +390,9 @@
                     <span id="ytpTime" style="font-size:12.5px;font-weight:500;margin-left:6px;">0:00 / 0:00</span>
                   </div>
                   <div class="ytp-bar-group">
+                    <button class="ytp-ctl" id="ytpAutoplayCtl" title="Reproducción automática"><span class="ytp-switch on" id="ytpApSw" style="width:26px;height:14px;"></span></button>
                     <button class="ytp-ctl" id="ytpCcBtn" title="Subtítulos (C)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10H8a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h2M17 10h-2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h2"/></svg></button>
-                    <button class="ytp-ctl" id="ytpGearBtn" title="Calidad y velocidad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg></button>
+                    <button class="ytp-ctl" id="ytpGearBtn" title="Configuración (Calidad, Velocidad, Subtítulos, DJ)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg></button>
                     <button class="ytp-ctl hide-sm" id="ytpTheaterBtn" title="Modo cine (T)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/></svg></button>
                     <button class="ytp-ctl" id="ytpFsBtn" title="Pantalla completa (F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
                   </div>
@@ -504,7 +549,10 @@
         watchLater: st.watchLater.slice(0, 150), playlists: st.playlists,
         subs: st.subs.slice(0, 100), autoplay: st.autoplay, quality: st.quality, dj: st.dj, djCue: st.djCue
       }));
-      let tt; const toast = (m) => { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('show'), 2400); };
+      let tt; const toast = (m) => {
+        const target = document.fullscreenElement ? document.getElementById('ytpFsToast') : document.getElementById('toast');
+        target.textContent = m; target.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => target.classList.remove('show'), 2400);
+      };
       const fmt = (s) => { if (!isFinite(s) || s < 0) return '0:00'; const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), r = Math.floor(s%60); return (h ? h+':'+(m<10?'0':'') : '') + m + ':' + (r<10?'0':'') + r; };
 
       const vid = document.getElementById('ytVideo');
@@ -532,7 +580,8 @@
       function showControlsTemp() {
         overlay.classList.remove('hidden');
         clearTimeout(hideTimer);
-        if (!vid.paused) hideTimer = setTimeout(() => overlay.classList.add('hidden'), 3000);
+        const menuOpen = document.getElementById('ytpSettingsPopup').classList.contains('open');
+        if (!vid.paused && !menuOpen) hideTimer = setTimeout(() => overlay.classList.add('hidden'), 3200);
       }
 
       // Parse WebVTT cues for real YouTube CC Subtitles
@@ -559,7 +608,13 @@
       // Tap / Double-tap gestures
       let lastTap = 0;
       document.getElementById('ytpBox').addEventListener('click', (e) => {
-        if (e.target.closest('button') || e.target.closest('input')) { showControlsTemp(); return; }
+        if (e.target.closest('.ytp-settings-popup')) return;
+        if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.ytp-prog-wrap')) { showControlsTemp(); return; }
+        if (document.getElementById('ytpSettingsPopup').classList.contains('open')) {
+          document.getElementById('ytpSettingsPopup').classList.remove('open');
+          showControlsTemp();
+          return;
+        }
         const now = Date.now();
         const rect = e.currentTarget.getBoundingClientRect();
         const relX = (e.clientX - rect.left) / rect.width;
@@ -569,11 +624,17 @@
           lastTap = 0; return;
         }
         lastTap = now;
-        if (window.innerWidth > 960) window.parrotMusicAction('toggle');
+        if (window.innerWidth > 960) { window.parrotMusicAction('toggle'); showControlsTemp(); }
         else if (overlay.classList.contains('hidden')) showControlsTemp();
         else { overlay.classList.add('hidden'); clearTimeout(hideTimer); }
       });
       document.getElementById('ytpBox').addEventListener('mousemove', showControlsTemp);
+      document.getElementById('ytpBox').addEventListener('pointermove', showControlsTemp);
+      document.getElementById('ytpBox').addEventListener('touchstart', showControlsTemp, { passive: true });
+      document.addEventListener('fullscreenchange', () => {
+        showControlsTemp();
+        document.getElementById('ytpSettingsPopup').classList.remove('open');
+      });
 
       function syncNowPlaying() {
         if (!st.cur) return;
@@ -833,7 +894,11 @@
       });
       vid.addEventListener('waiting', () => { spinner.classList.add('show'); if (isAdaptive) aud.pause(); });
       vid.addEventListener('pause', () => { if (isAdaptive) aud.pause(); syncNowPlaying(); overlay.classList.remove('hidden'); });
-      vid.addEventListener('ended', () => { aud.pause(); if (st.autoplay) playNext(); });
+      vid.addEventListener('ended', () => {
+        if (vid.loop) return;
+        aud.pause();
+        if (st.autoplay) playNext();
+      });
       vid.addEventListener('error', () => {
         if (!fallbackTried && st.cur) {
           fallbackTried = true;
@@ -844,7 +909,13 @@
       vid.addEventListener('timeupdate', () => {
         const c = vid.currentTime || 0, du = vid.duration || 0;
         document.getElementById('ytpTime').textContent = `${fmt(c)} / ${fmt(du)}`;
-        if (du > 0) document.getElementById('ytpScrub').value = (c / du) * 100;
+        if (du > 0) {
+          document.getElementById('ytpProgFill').style.width = ((c / du) * 100) + '%';
+          if (vid.buffered && vid.buffered.length > 0) {
+            const bufEnd = vid.buffered.end(vid.buffered.length - 1);
+            document.getElementById('ytpProgBuf').style.width = Math.min(100, (bufEnd / du) * 100) + '%';
+          }
+        }
         if (isAdaptive && !vid.paused && aud.readyState >= 2) {
           if (Math.abs((aud.currentTime || 0) - c) > 0.35) { try { aud.currentTime = c; } catch (_) {} }
           if (aud.paused) aud.play().catch(() => {});
@@ -854,6 +925,11 @@
           if (cue) { ccBox.textContent = cue.txt; ccBox.classList.add('show'); }
           else ccBox.classList.remove('show');
         } else ccBox.classList.remove('show');
+        if (document.getElementById('ytpStatsBox').classList.contains('open') && st.cur) {
+          const qObj = vid.getVideoPlaybackQuality ? vid.getVideoPlaybackQuality() : null;
+          document.getElementById('ytpStatsBox').innerHTML =
+            `<b>Video ID:</b> ${st.cur.id}<br><b>Resolución:</b> ${vid.videoWidth}x${vid.videoHeight}<br><b>Calidad:</b> ${document.getElementById('ytpQualChip').textContent}<br><b>Velocidad:</b> ${vid.playbackRate}x<br><b>Dropped:</b> ${qObj ? qObj.droppedVideoFrames + ' / ' + qObj.totalVideoFrames : '0'}`;
+        }
       });
       setInterval(() => { if (st.cur && !vid.paused) syncNowPlaying(); }, 5000);
 
@@ -1104,11 +1180,148 @@
       };
       document.getElementById('shortsOpenWatch').onclick = () => { const sh = st.shorts[st.shortsIdx]; if (sh) { sVid.pause(); document.getElementById('shortsView').classList.remove('open'); openWatch(sh, st.shorts); } };
 
+      // Authentic YouTube Red Progress Bar Scrub + Hover Time Tooltip
+      const progWrap = document.getElementById('ytpProgWrap');
+      const progTip = document.getElementById('ytpTooltip');
+      let scrubbing = false;
+      function seekFromPointer(e) {
+        if (!vid.duration) return;
+        const r = progWrap.getBoundingClientRect();
+        const pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        setMediaTime(pct * vid.duration);
+        document.getElementById('ytpProgFill').style.width = (pct * 100) + '%';
+      }
+      progWrap.addEventListener('pointerdown', (e) => { scrubbing = true; seekFromPointer(e); });
+      window.addEventListener('pointermove', (e) => {
+        if (scrubbing) seekFromPointer(e);
+      });
+      window.addEventListener('pointerup', () => { scrubbing = false; });
+      progWrap.addEventListener('mousemove', (e) => {
+        if (!vid.duration) return;
+        const r = progWrap.getBoundingClientRect();
+        const pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        progTip.style.left = (pct * 100) + '%';
+        progTip.textContent = fmt(pct * vid.duration);
+      });
+
+      // Authentic YouTube In-Player Settings Popup (ytp-settings-menu — works in Normal, Theater AND Fullscreen!)
+      const ytpPopup = document.getElementById('ytpSettingsPopup');
+      let curQualLabel = 'Auto';
+      function renderYtpMenu(panel) {
+        ytpPopup.innerHTML = '';
+        if (panel === 'main') {
+          const rows = [
+            ['Reproducción automática', st.autoplay ? 'Activada' : 'Desactivada', 'toggle_ap'],
+            ['Bucle (repetir video)', vid.loop ? 'Activado' : 'Desactivado', 'toggle_loop'],
+            ['Velocidad de reproducción', vid.playbackRate === 1 ? 'Normal' : vid.playbackRate + 'x', 'speed'],
+            ['Subtítulos / CC', st.ccEnabled ? 'Activados' : 'Desactivados', 'cc'],
+            ['Calidad', curQualLabel, 'quality'],
+            ['Audio / Modo DJ', st.dj ? 'DJ ON · ' + st.quality.toUpperCase() : st.quality.toUpperCase(), 'dj'],
+            ['Estadísticas para nerds', document.getElementById('ytpStatsBox').classList.contains('open') ? 'ON' : 'OFF', 'toggle_stats']
+          ];
+          rows.forEach(([lbl, val, act]) => {
+            const b = document.createElement('button'); b.className = 'ytp-menu-row';
+            if (act.startsWith('toggle_')) {
+              const isOn = (act === 'toggle_ap' && st.autoplay) || (act === 'toggle_loop' && vid.loop) || (act === 'toggle_stats' && document.getElementById('ytpStatsBox').classList.contains('open'));
+              b.innerHTML = `<span>${lbl}</span><span class="ytp-switch ${isOn ? 'on' : ''}"></span>`;
+              b.onclick = () => {
+                if (act === 'toggle_ap') { st.autoplay = !st.autoplay; save(); syncAutoplayUi(); }
+                else if (act === 'toggle_loop') { vid.loop = !vid.loop; toast(vid.loop ? 'Bucle activado' : 'Bucle desactivado'); }
+                else if (act === 'toggle_stats') { document.getElementById('ytpStatsBox').classList.toggle('open'); }
+                renderYtpMenu('main');
+              };
+            } else {
+              b.innerHTML = `<span>${lbl}</span><span class="val">${val} ›</span>`;
+              b.onclick = () => renderYtpMenu(act);
+            }
+            ytpPopup.appendChild(b);
+          });
+        } else if (panel === 'quality') {
+          const hdr = document.createElement('div'); hdr.className = 'ytp-menu-hdr'; hdr.textContent = '‹ Calidad'; hdr.onclick = () => renderYtpMenu('main'); ytpPopup.appendChild(hdr);
+          const list = (st.streamInfo && st.streamInfo.qualities) ? st.streamInfo.qualities : [];
+          list.forEach((q) => {
+            const b = document.createElement('button'); b.className = 'ytp-menu-row';
+            b.innerHTML = `<span><span class="chk">${curQualLabel === q.label ? '✓' : ''}</span> ${q.label}</span><span class="val">${q.height >= 720 ? 'HD' : ''}</span>`;
+            b.onclick = () => {
+              const t = vid.currentTime || 0;
+              isAdaptive = !!q.is_adaptive;
+              adaptiveAudioUrl = (st.streamInfo && st.streamInfo.audio_url) || '';
+              if (isAdaptive && adaptiveAudioUrl) { vid.muted = true; if (aud.src !== adaptiveAudioUrl) { aud.src = adaptiveAudioUrl; aud.load(); } }
+              else { vid.muted = false; aud.pause(); }
+              vid.src = q.url; vid.load();
+              vid.onloadedmetadata = () => { setMediaTime(t); playBoth(); };
+              curQualLabel = q.label;
+              document.getElementById('ytpQualChip').textContent = q.label;
+              toast('Calidad: ' + q.label);
+              ytpPopup.classList.remove('open');
+            };
+            ytpPopup.appendChild(b);
+          });
+          if (st.streamInfo && st.streamInfo.audio_url) {
+            const ab = document.createElement('button'); ab.className = 'ytp-menu-row';
+            ab.innerHTML = `<span><span class="chk">${curQualLabel === 'Solo Audio HQ' ? '✓' : ''}</span> Solo Audio HQ</span><span class="val">Ahorro</span>`;
+            ab.onclick = () => {
+              const t = vid.currentTime || 0; isAdaptive = false; aud.pause(); vid.muted = false;
+              vid.src = st.streamInfo.audio_url; vid.load();
+              vid.onloadedmetadata = () => { vid.currentTime = t; vid.play().catch(() => {}); };
+              curQualLabel = 'Solo Audio HQ'; document.getElementById('ytpQualChip').textContent = 'Audio HQ';
+              ytpPopup.classList.remove('open');
+            };
+            ytpPopup.appendChild(ab);
+          }
+        } else if (panel === 'speed') {
+          const hdr = document.createElement('div'); hdr.className = 'ytp-menu-hdr'; hdr.textContent = '‹ Velocidad de reproducción'; hdr.onclick = () => renderYtpMenu('main'); ytpPopup.appendChild(hdr);
+          [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].forEach((sp) => {
+            const b = document.createElement('button'); b.className = 'ytp-menu-row';
+            b.innerHTML = `<span><span class="chk">${vid.playbackRate === sp ? '✓' : ''}</span> ${sp === 1 ? 'Normal' : sp + 'x'}</span>`;
+            b.onclick = () => { vid.playbackRate = sp; aud.playbackRate = sp; toast('Velocidad ' + (sp === 1 ? 'Normal' : sp + 'x')); ytpPopup.classList.remove('open'); };
+            ytpPopup.appendChild(b);
+          });
+        } else if (panel === 'cc') {
+          const hdr = document.createElement('div'); hdr.className = 'ytp-menu-hdr'; hdr.textContent = '‹ Subtítulos / CC'; hdr.onclick = () => renderYtpMenu('main'); ytpPopup.appendChild(hdr);
+          [['Desactivados', false], ['Español / Automático', true]].forEach(([lbl, on]) => {
+            const b = document.createElement('button'); b.className = 'ytp-menu-row';
+            b.innerHTML = `<span><span class="chk">${st.ccEnabled === on ? '✓' : ''}</span> ${lbl}</span>`;
+            b.onclick = async () => {
+              st.ccEnabled = on;
+              document.getElementById('ytpCcBtn').classList.toggle('active', on);
+              if (on && st.cur) await loadCaptions(st.cur.id); else ccBox.classList.remove('show');
+              ytpPopup.classList.remove('open');
+            };
+            ytpPopup.appendChild(b);
+          });
+        } else if (panel === 'dj') {
+          const hdr = document.createElement('div'); hdr.className = 'ytp-menu-hdr'; hdr.textContent = '‹ Audio y Modo DJ'; hdr.onclick = () => renderYtpMenu('main'); ytpPopup.appendChild(hdr);
+          ['128', '320', 'flac', 'wav'].forEach((q) => {
+            const b = document.createElement('button'); b.className = 'ytp-menu-row';
+            b.innerHTML = `<span><span class="chk">${st.quality === q ? '✓' : ''}</span> Audio ${q.toUpperCase()}</span>`;
+            b.onclick = () => { st.quality = q; save(); toast('Audio: ' + q.toUpperCase()); renderYtpMenu('dj'); };
+            ytpPopup.appendChild(b);
+          });
+          const djR = document.createElement('button'); djR.className = 'ytp-menu-row';
+          djR.innerHTML = `<span>Modo DJ (inicio ${st.djCue}s)</span><span class="ytp-switch ${st.dj ? 'on' : ''}"></span>`;
+          djR.onclick = () => { st.dj = !st.dj; save(); renderYtpMenu('dj'); };
+          ytpPopup.appendChild(djR);
+        }
+      }
+      document.getElementById('ytpGearBtn').onclick = (e) => {
+        e.stopPropagation();
+        if (ytpPopup.classList.contains('open')) { ytpPopup.classList.remove('open'); showControlsTemp(); }
+        else { renderYtpMenu('main'); ytpPopup.classList.add('open'); clearTimeout(hideTimer); overlay.classList.remove('hidden'); }
+      };
+
+      function syncAutoplayUi() {
+        const ab = document.getElementById('autoplayBtn');
+        if (ab) ab.textContent = 'Autoplay: ' + (st.autoplay ? 'ON' : 'OFF');
+        const sw = document.getElementById('ytpApSw');
+        if (sw) sw.classList.toggle('on', st.autoplay);
+      }
+      document.getElementById('ytpAutoplayCtl').onclick = () => { st.autoplay = !st.autoplay; save(); syncAutoplayUi(); toast(st.autoplay ? 'Autoplay activado' : 'Autoplay desactivado'); };
+
       // Player Controls & Watch Actions
       document.getElementById('ytpPlay').onclick = () => window.parrotMusicAction('toggle');
       document.getElementById('ytpNext').onclick = playNext;
-      document.getElementById('ytpMinBtn').onclick = minimizeToFeed;
-      document.getElementById('ytpScrub').oninput = (e) => { if (vid.duration) setMediaTime((parseFloat(e.target.value) / 100) * vid.duration); };
+      document.getElementById('ytpMinBtn').onclick = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); minimizeToFeed(); };
       document.getElementById('ytpTheaterBtn').onclick = () => document.getElementById('watchView').classList.toggle('theater');
       document.getElementById('ytpFsBtn').onclick = () => { const b = document.getElementById('ytpBox'); if (!document.fullscreenElement) b.requestFullscreen && b.requestFullscreen().catch(() => {}); else document.exitFullscreen && document.exitFullscreen().catch(() => {}); };
       document.getElementById('ytpVol').oninput = (e) => { const v = parseFloat(e.target.value); vid.volume = v; aud.volume = v; };
@@ -1207,15 +1420,15 @@
       document.getElementById('miniNext').onclick = playNext;
       document.getElementById('miniClose').onclick = () => { pauseBoth(); st.cur = null; document.getElementById('miniBar').classList.remove('show'); };
       const apBtn = document.getElementById('autoplayBtn');
-      apBtn.textContent = 'Autoplay: ' + (st.autoplay ? 'ON' : 'OFF');
-      apBtn.onclick = () => { st.autoplay = !st.autoplay; save(); apBtn.textContent = 'Autoplay: ' + (st.autoplay ? 'ON' : 'OFF'); };
+      syncAutoplayUi();
+      apBtn.onclick = () => { st.autoplay = !st.autoplay; save(); syncAutoplayUi(); };
 
       const syncGear = () => {
         document.querySelectorAll('#qButtons button').forEach(b => b.className = b.dataset.q === st.quality ? 'pill white' : 'pill dark');
         document.getElementById('djBtn').textContent = st.dj ? 'Activado' : 'Desactivado'; document.getElementById('djBtn').className = st.dj ? 'pill red' : 'pill dark';
         document.getElementById('djCue').value = st.djCue; document.getElementById('djCueLbl').textContent = st.djCue + ' s';
       };
-      [document.getElementById('ytpGearBtn'), document.getElementById('openGearHeader'), document.getElementById('mobGearBtn')].forEach(b => b && (b.onclick = () => { syncGear(); document.getElementById('gearSheet').classList.add('open'); }));
+      [document.getElementById('openGearHeader'), document.getElementById('mobGearBtn')].forEach(b => b && (b.onclick = () => { syncGear(); document.getElementById('gearSheet').classList.add('open'); }));
       document.querySelectorAll('[data-close-sheet]').forEach(b => b.onclick = closeAllSheets);
       document.querySelectorAll('.sheet-bg').forEach(bg => bg.addEventListener('click', (e) => { if (e.target === bg) closeAllSheets(); }));
       document.querySelectorAll('#speedRow button').forEach(b => b.onclick = () => { const sp = parseFloat(b.dataset.spd); vid.playbackRate = sp; aud.playbackRate = sp; document.querySelectorAll('#speedRow button').forEach(x => x.className = 'pill dark'); b.className = 'pill white'; toast('Velocidad ' + b.textContent); });
