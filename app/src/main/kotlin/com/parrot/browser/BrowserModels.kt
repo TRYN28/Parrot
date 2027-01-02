@@ -58,7 +58,8 @@ data class BrowserTab(
     val canGoForward: Boolean = false,
     val progress: Int = 100,
     val isLoading: Boolean = false,
-    val isAtTop: Boolean = true
+    val isAtTop: Boolean = true,
+    val isSleeping: Boolean = false
 )
 
 data class ReadingListItem(

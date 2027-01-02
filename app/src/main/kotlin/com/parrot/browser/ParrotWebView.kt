@@ -47,8 +47,13 @@ fun ParrotWebViewHost(
                     onEnterFullscreen = onEnterFullscreen,
                     onExitFullscreen = onExitFullscreen
                 ).also { wv ->
-                    wv.loadUrl(tab.url)
+                    if (!viewModel.restoreHibernatedTabIfPresent(tab.id, wv)) {
+                        wv.loadUrl(tab.url)
+                    }
                 }
+            }.also { wv ->
+                wv.onResume()
+                viewModel.onTabFocused(tab.id)
             }
         },
         update = { container ->
@@ -85,7 +90,7 @@ fun createConfiguredWebView(
 ): WebView {
     return ParrotBackgroundWebView(
         context = context,
-        keepAliveInBackground = { viewModel.uiState.value.backgroundPlaybackEnabled }
+        keepAliveInBackground = { viewModel.shouldKeepTabAliveInBackground(tab.id) }
     ).apply {
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -433,10 +438,11 @@ private fun injectSpaAndVideoCornerButton(webView: WebView?) {
     if (webView == null) return
     val js = """
         (function(){
-          if (window.__parrotSpaAndVidBtn) return;
+          if (window !== window.top || window.__parrotSpaAndVidBtn) return;
           window.__parrotSpaAndVidBtn = true;
           var lastHref = location.href;
           function syncSpa(){
+            if (document.hidden) return;
             if (location.href !== lastHref) {
               lastHref = location.href;
               try {
@@ -448,7 +454,7 @@ private fun injectSpaAndVideoCornerButton(webView: WebView?) {
           }
           window.addEventListener('yt-navigate-finish', function(){ setTimeout(syncSpa, 120); });
           window.addEventListener('popstate', function(){ setTimeout(syncSpa, 120); });
-          setInterval(syncSpa, 450);
+          setInterval(syncSpa, 1100);
 
           var btn = null, cv = null, ctx = null, pinMenu = null, pinDot = null;
           function isPinned(){ try { return localStorage.getItem('__parrot_dl_pinned') === '1'; } catch(_){ return false; } }

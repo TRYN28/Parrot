@@ -353,6 +353,13 @@ class MainActivity : ComponentActivity() {
         viewModel.checkForUpdatesIfStale()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            viewModel.enforceAndroidTabMemoryBudget(aggressive = true)
+        }
+    }
+
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration

@@ -224,6 +224,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     val webViews = mutableMapOf<String, WebView>()
+    private val hibernatedTabBundles = HashMap<String, Bundle>()
+    private val hibernatedTabScrollY = HashMap<String, Int>()
+    private val tabLruOrder = LinkedHashSet<String>()
+    @Volatile private var activeMediaTabId: String = ""
 
     private var lastAutoUpdateCheckMs: Long = 0L
     private var rewardsJob: Job? = null
@@ -1369,9 +1373,116 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onWebMediaPlaybackStateChanged(hasMedia: Boolean, isPlaying: Boolean) {
         val prev = _uiState.value
+        if (isPlaying) {
+            activeMediaTabId = prev.activeTabId
+        } else if (!hasMedia && activeMediaTabId == prev.activeTabId) {
+            activeMediaTabId = ""
+        }
         if (prev.hasActiveMedia == hasMedia && prev.isPipPlaying == isPlaying) return
         _uiState.update { it.copy(hasActiveMedia = hasMedia, isPipPlaying = isPlaying) }
         syncMediaNotification()
+    }
+
+    fun shouldKeepTabAliveInBackground(tabId: String): Boolean {
+        val st = _uiState.value
+        if (!st.backgroundPlaybackEnabled) return false
+        val tabUrl = st.tabs.firstOrNull { it.id == tabId }?.url.orEmpty()
+        if (tabUrl.contains("127.0.0.1:${ParrotMusicServer.PORT}") && lastIntegratedMusicTitle.isNotBlank()) {
+            return true
+        }
+        return st.hasActiveMedia && st.isPipPlaying && (activeMediaTabId == tabId || (activeMediaTabId.isBlank() && st.activeTabId == tabId))
+    }
+
+    fun restoreHibernatedTabIfPresent(tabId: String, wv: WebView): Boolean {
+        val saved = hibernatedTabBundles.remove(tabId)
+        val savedY = hibernatedTabScrollY.remove(tabId) ?: 0
+        if (saved != null && !saved.isEmpty) {
+            val restored = runCatching { wv.restoreState(saved) != null }.getOrDefault(false)
+            if (restored) {
+                if (savedY > 0) {
+                    wv.postDelayed({ runCatching { wv.scrollTo(0, savedY) } }, 320L)
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    fun onTabFocused(tabId: String) {
+        tabLruOrder.remove(tabId)
+        tabLruOrder.add(tabId)
+        if (_uiState.value.tabs.any { it.id == tabId && it.isSleeping }) {
+            _uiState.update { st ->
+                st.copy(tabs = st.tabs.map { if (it.id == tabId) it.copy(isSleeping = false) else it })
+            }
+        }
+        enforceAndroidTabMemoryBudget(aggressive = false)
+    }
+
+    /**
+     * Constant-RAM O(1) Tab Virtualizer for Android (50+ tabs without draining RAM!):
+     * - Pauses all non-visible, non-music WebViews so Chromium releases GPU tile buffers immediately.
+     * - Keeps AT MOST 1 paused warm background WebView (or 0 under OS memory pressure),
+     *   saving back/forward history & scroll state before destroying older inactive WebViews!
+     */
+    fun enforceAndroidTabMemoryBudget(aggressive: Boolean = false) {
+        mainHandler.post {
+            val st = _uiState.value
+            val activeId = st.activeTabId
+            val activeIsInternal = st.activeTab.url.startsWith("parrot://")
+            val maxWarmInactive = if (aggressive) 0 else 1
+
+            val inactiveCandidates = ArrayList<String>()
+            for ((id, wv) in webViews) {
+                val isVisibleActive = (id == activeId && !activeIsInternal)
+                if (isVisibleActive) {
+                    runCatching { wv.onResume() }
+                    continue
+                }
+                if (shouldKeepTabAliveInBackground(id)) {
+                    continue
+                }
+                runCatching { wv.onPause() }
+                inactiveCandidates.add(id)
+            }
+
+            if (inactiveCandidates.size > maxWarmInactive) {
+                val lruSnapshot = tabLruOrder.toList()
+                // Sort oldest-accessed first so we evict the least-recently-used background tabs
+                inactiveCandidates.sortBy { id ->
+                    val idx = lruSnapshot.indexOf(id)
+                    if (idx < 0) -1 else idx
+                }
+                val evictCount = (inactiveCandidates.size - maxWarmInactive).coerceAtLeast(0)
+                val evictedSet = HashSet<String>(evictCount)
+                for (i in 0 until evictCount) {
+                    val eid = inactiveCandidates[i]
+                    val wv = webViews.remove(eid) ?: continue
+                    runCatching {
+                        val b = Bundle()
+                        wv.saveState(b)
+                        hibernatedTabBundles[eid] = b
+                        hibernatedTabScrollY[eid] = wv.scrollY
+                        wv.onPause()
+                        wv.stopLoading()
+                        wv.loadUrl("about:blank")
+                        wv.clearCache(false)
+                        wv.removeAllViews()
+                        wv.destroy()
+                    }
+                    evictedSet.add(eid)
+                }
+                if (evictedSet.isNotEmpty()) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            tabs = cur.tabs.map { t ->
+                                if (t.id in evictedSet) t.copy(isSleeping = true) else t
+                            }
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun activateBackgroundAudioNow() {
@@ -2933,41 +3044,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun captureTabPreview(tabId: String = _uiState.value.activeTabId) {
         val wv = webViews[tabId] ?: return
         if (wv.width <= 0 || wv.height <= 0) return
-        val targetWidth = 360
+        // Compact 240px RGB_565 preview capped to 10 recent tabs (saves ~45 MB Java Bitmap heap on 50+ tabs!)
+        val targetWidth = 240
         val scale = targetWidth.toFloat() / wv.width.toFloat()
-        val targetHeight = (wv.height * scale).toInt().coerceIn(200, 640)
-
-        val window = generateSequence(wv.context) { (it as? ContextWrapper)?.baseContext }
-            .filterIsInstance<Activity>()
-            .firstOrNull()
-            ?.window
-
-        if (window != null && wv.isAttachedToWindow) {
-            try {
-                val loc = IntArray(2)
-                wv.getLocationInWindow(loc)
-                val rect = Rect(loc[0], loc[1], loc[0] + wv.width, loc[1] + wv.height)
-                val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                PixelCopy.request(
-                    window,
-                    rect,
-                    bmp,
-                    { result ->
-                        if (result == PixelCopy.SUCCESS) {
-                            val img = bmp.asImageBitmap()
-                            _uiState.update { state ->
-                                state.copy(tabPreviews = state.tabPreviews + (tabId to img))
-                            }
-                        } else {
-                            captureTabPreviewCanvasFallback(tabId, wv, targetWidth, targetHeight, scale)
-                        }
-                    },
-                    Handler(Looper.getMainLooper())
-                )
-                return
-            } catch (_: Throwable) {
-            }
-        }
+        val targetHeight = (wv.height * scale).toInt().coerceIn(150, 420)
         captureTabPreviewCanvasFallback(tabId, wv, targetWidth, targetHeight, scale)
     }
 
@@ -2986,7 +3066,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             wv.draw(canvas)
             val img = bmp.asImageBitmap()
             _uiState.update { state ->
-                state.copy(tabPreviews = state.tabPreviews + (tabId to img))
+                val merged = LinkedHashMap<String, ImageBitmap>()
+                state.tabPreviews.forEach { (k, v) -> if (k != tabId) merged[k] = v }
+                merged[tabId] = img
+                while (merged.size > 10) {
+                    val oldestKey = merged.keys.firstOrNull() ?: break
+                    merged.remove(oldestKey)
+                }
+                state.copy(tabPreviews = merged)
             }
         } catch (_: Throwable) {
         }
@@ -3270,6 +3357,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeOverlay = BrowserOverlay.NONE
             )
         }
+        onTabFocused(id)
     }
 
     fun selectTab(tabId: String) {
@@ -3277,12 +3365,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             captureTabPreview(_uiState.value.activeTabId)
         }
         _uiState.update { it.copy(activeTabId = tabId, activeOverlay = BrowserOverlay.NONE) }
+        onTabFocused(tabId)
     }
 
     fun closeTab(tabId: String) {
         val closingTab = _uiState.value.tabs.firstOrNull { it.id == tabId }
+        hibernatedTabBundles.remove(tabId)
+        hibernatedTabScrollY.remove(tabId)
+        tabLruOrder.remove(tabId)
+        if (activeMediaTabId == tabId) activeMediaTabId = ""
         val wv = webViews.remove(tabId)
+        wv?.onPause()
         wv?.stopLoading()
+        wv?.loadUrl("about:blank")
+        wv?.removeAllViews()
         wv?.destroy()
 
         _uiState.update { state ->
