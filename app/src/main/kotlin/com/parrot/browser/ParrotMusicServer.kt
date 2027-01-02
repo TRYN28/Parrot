@@ -725,6 +725,14 @@ object ParrotMusicServer {
                         }
                         sendHttp(out, "200 OK", "application/json", "{\"ok\":true}".toByteArray())
                     }
+                    "/api/yt/browse" -> {
+                        val res = fetchYtBrowse(params["id"]?.takeIf { it.isNotBlank() } ?: "FEwhat_to_watch", params["cont"].orEmpty())
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/yt/captions" -> {
+                        val res = fetchYtCaptions(params["id"].orEmpty(), params["lang"]?.takeIf { it.isNotBlank() } ?: "es")
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
                     "/api/yt/suggest" -> {
                         val res = fetchYtSuggestions(params["q"].orEmpty())
                         sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
@@ -775,20 +783,16 @@ object ParrotMusicServer {
         if (q.isEmpty()) return JSONObject().put("suggestions", arr)
         runCatching {
             val enc = URLEncoder.encode(q, "UTF-8")
-            val conn = (URL("https://suggestqueries-clients6.google.com/complete/search?client=youtube&ds=yt&q=$enc").openConnection() as HttpURLConnection).apply {
+            val conn = (URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$enc").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000; readTimeout = 5000
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
             }
-            val txt = conn.inputStream.bufferedReader().readText()
-            val s = txt.indexOf('['); val e = txt.lastIndexOf(']')
-            if (s >= 0 && e > s) {
-                val root = JSONArray(txt.substring(s, e + 1))
-                val list = root.optJSONArray(1)
-                if (list != null) {
-                    for (i in 0 until minOf(list.length(), 8)) {
-                        val item = list.optJSONArray(i)?.optString(0).orEmpty()
-                        if (item.isNotEmpty()) arr.put(item)
-                    }
+            val root = JSONArray(conn.inputStream.bufferedReader().readText())
+            val list = root.optJSONArray(1)
+            if (list != null) {
+                for (i in 0 until minOf(list.length(), 8)) {
+                    val item = list.optString(i, "").ifEmpty { list.optJSONArray(i)?.optString(0).orEmpty() }
+                    if (item.isNotEmpty()) arr.put(item)
                 }
             }
         }
@@ -799,6 +803,23 @@ object ParrotMusicServer {
         if (out.length() >= 24 || node == null) return
         when (node) {
             is JSONObject -> {
+                val lv = node.optJSONObject("lockupViewModel")
+                if (lv != null) {
+                    val id = lv.optString("contentId", "")
+                    if (id.length == 11) {
+                        val meta = lv.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                        val title = ytText(meta?.optJSONObject("title"))
+                        val rows = meta?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")?.optJSONArray("metadataRows")
+                        val artist = rows?.optJSONObject(0)?.optJSONArray("metadataParts")?.optJSONObject(0)?.optJSONObject("text")?.optString("content", "YouTube").orEmpty().ifEmpty { "YouTube" }
+                        val views = rows?.optJSONObject(1)?.optJSONArray("metadataParts")?.optJSONObject(0)?.optJSONObject("text")?.optString("content", "").orEmpty()
+                        if (title.isNotEmpty()) {
+                            out.put(JSONObject().apply {
+                                put("id", id); put("title", title); put("artist", artist); put("views", views); put("duration", "")
+                                put("thumbnail", "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                            })
+                        }
+                    }
+                }
                 val cv = node.optJSONObject("compactVideoRenderer")
                 if (cv != null) {
                     val id = cv.optString("videoId", "")
@@ -960,7 +981,8 @@ object ParrotMusicServer {
 
     private fun fetchYtComments(token: String): JSONObject {
         val arr = JSONArray()
-        if (token.isBlank()) return JSONObject().put("comments", arr)
+        var nextTok = ""
+        if (token.isBlank()) return JSONObject().put("comments", arr).put("next_token", "")
         runCatching {
             val payload = JSONObject().apply {
                 put("context", JSONObject().put("client", JSONObject().apply {
@@ -977,7 +999,167 @@ object ParrotMusicServer {
             conn.outputStream.use { it.write(payload.toString().toByteArray()) }
             val data = JSONObject(conn.inputStream.bufferedReader().readText())
             collectComments(data, arr)
+            nextTok = findAnyContinuation(data).orEmpty()
         }
-        return JSONObject().put("comments", arr)
+        return JSONObject().put("comments", arr).put("next_token", nextTok)
+    }
+
+    private fun findAnyContinuation(node: Any?): String? {
+        when (node) {
+            is JSONObject -> {
+                val tok = node.optJSONObject("continuationCommand")?.optString("token", "")
+                if (!tok.isNullOrEmpty()) return tok
+                val it = node.keys()
+                while (it.hasNext()) {
+                    val found = findAnyContinuation(node.opt(it.next()))
+                    if (found != null) return found
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findAnyContinuation(node.opt(i))
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
+    }
+
+    private fun collectBrowseVideos(node: Any?, out: JSONArray, seen: HashSet<String>) {
+        if (out.length() >= 36 || node == null) return
+        when (node) {
+            is JSONObject -> {
+                for (key in listOf("videoRenderer", "gridVideoRenderer", "compactVideoRenderer")) {
+                    val vr = node.optJSONObject(key) ?: continue
+                    val id = vr.optString("videoId", "")
+                    if (id.isNotEmpty() && seen.add(id)) {
+                        val title = ytText(vr.optJSONObject("title"))
+                        val artist = ytText(vr.optJSONObject("ownerText"))
+                            .ifEmpty { ytText(vr.optJSONObject("longBylineText")) }
+                            .ifEmpty { ytText(vr.optJSONObject("shortBylineText")) }
+                            .ifEmpty { "YouTube" }
+                        val views = ytText(vr.optJSONObject("shortViewCountText")).ifEmpty { ytText(vr.optJSONObject("viewCountText")) }
+                        val pub = ytText(vr.optJSONObject("publishedTimeText"))
+                        val dur = ytText(vr.optJSONObject("lengthText")).ifEmpty { "HD" }
+                        val avatar = vr.optJSONObject("channelThumbnailSupportedRenderers")
+                            ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                            ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url", "").orEmpty()
+                        val chId = vr.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)
+                            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId", "").orEmpty()
+                        if (title.isNotEmpty()) {
+                            out.put(JSONObject().apply {
+                                put("id", id); put("title", title); put("artist", artist); put("channel_id", chId)
+                                put("avatar", avatar); put("views_text", views); put("published", pub); put("duration", dur)
+                                put("thumbnail", "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                            })
+                        }
+                    }
+                }
+                val it = node.keys()
+                while (it.hasNext() && out.length() < 36) {
+                    collectBrowseVideos(node.opt(it.next()), out, seen)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.length() >= 36) break
+                    collectBrowseVideos(node.opt(i), out, seen)
+                }
+            }
+        }
+    }
+
+    private fun fetchYtBrowse(browseId: String, cont: String): JSONObject {
+        val items = JSONArray()
+        val seen = HashSet<String>()
+        var nextCont = ""
+        var chMeta: JSONObject? = null
+        runCatching {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "WEB"); put("clientVersion", "2.20250501.00.00"); put("hl", "es"); put("gl", "US")
+                }))
+                if (cont.isNotBlank()) put("continuation", cont) else put("browseId", browseId)
+            }
+            val conn = (URL("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 7000; readTimeout = 7000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Origin", "https://www.youtube.com")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val data = JSONObject(conn.inputStream.bufferedReader().readText())
+            collectBrowseVideos(data, items, seen)
+            nextCont = findAnyContinuation(data).orEmpty()
+            if (browseId.startsWith("UC")) {
+                val md = data.optJSONObject("metadata")?.optJSONObject("channelMetadataRenderer")
+                val name = md?.optString("title", "").orEmpty()
+                if (name.isNotEmpty()) {
+                    val bannerArr = data.optJSONObject("header")?.optJSONObject("pageHeaderRenderer")
+                        ?.optJSONObject("content")?.optJSONObject("pageHeaderViewModel")
+                        ?.optJSONObject("banner")?.optJSONObject("imageBannerViewModel")
+                        ?.optJSONObject("image")?.optJSONArray("sources")
+                    val banner = if (bannerArr != null && bannerArr.length() > 0) bannerArr.optJSONObject(bannerArr.length() - 1)?.optString("url", "").orEmpty() else ""
+                    chMeta = JSONObject().apply {
+                        put("id", browseId); put("name", name); put("description", md?.optString("description", "").orEmpty())
+                        put("avatar", md?.optJSONObject("avatar")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url", "").orEmpty())
+                        put("banner", banner)
+                    }
+                }
+            }
+        }
+        if (items.length() == 0 && cont.isBlank()) {
+            val fq = when (browseId) {
+                "FEtrending" -> "tendencias videos virales 2025"
+                "UC-9-kyTW8ZkZNDHQJ6FgpwQ" -> "official music video top hits 2025"
+                "UCOpNcN46UbXVtpKMrmU4Abg" -> "gaming minecraft valorant gta 2025"
+                "UCYfdidRxbB8Qhf0Nx7ioOYw" -> "noticias mundo tecnologia hoy"
+                "UCEgdi0XIXXZ-qJOFPf4JSKw" -> "deportes futbol mejores jugadas 2025"
+                else -> "MrBeast Luisito Comunica Ibai musica tecnologia viral"
+            }
+            searchOfficialTracks(fq, "youtube").forEach { items.put(it.toJson("youtube")) }
+        }
+        return JSONObject().put("tracks", items).put("continuation", nextCont).put("channel", chMeta ?: JSONObject.NULL)
+    }
+
+    private fun fetchYtCaptions(videoId: String, prefLang: String): JSONObject {
+        val tracks = JSONArray()
+        var selUrl = ""
+        var selLang = ""
+        runCatching {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "ANDROID"); put("clientVersion", "19.29.37"); put("androidSdkVersion", 34); put("hl", "es"); put("gl", "US")
+                }))
+                put("videoId", videoId)
+            }
+            val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 7000; readTimeout = 7000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val data = JSONObject(conn.inputStream.bufferedReader().readText())
+            val arr = data.optJSONObject("captions")?.optJSONObject("playerCaptionsTracklistRenderer")?.optJSONArray("captionTracks")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val tr = arr.optJSONObject(i) ?: continue
+                    val lang = tr.optString("languageCode", "")
+                    val base = tr.optString("baseUrl", "")
+                    if (base.isNotEmpty()) {
+                        tracks.put(JSONObject().put("lang", lang).put("name", ytText(tr.optJSONObject("name"))))
+                        if (selUrl.isEmpty() || lang.startsWith(prefLang)) { selUrl = base; selLang = lang }
+                    }
+                }
+            }
+        }
+        var vtt = ""
+        if (selUrl.isNotEmpty()) {
+            runCatching {
+                val u = if (selUrl.contains("fmt=")) selUrl else "$selUrl&fmt=vtt"
+                vtt = URL(u).readText()
+            }
+        }
+        return JSONObject().put("tracks", tracks).put("lang", selLang).put("vtt", vtt)
     }
 }
