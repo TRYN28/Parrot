@@ -405,7 +405,7 @@
       <!-- Vertical Shorts View -->
       <section class="shorts-view" id="shortsView">
         <div class="shorts-stage">
-          <video id="shortsVideo" playsinline webkit-playsinline loop></video>
+          <video id="shortsVideo" playsinline webkit-playsinline loop referrerpolicy="no-referrer" preload="auto"></video>
           <div class="shorts-info">
             <div id="shortsTitle" style="font-size:14.5px;font-weight:700;line-height:1.3;">Cargando Shorts...</div>
             <div id="shortsCh" style="font-size:12.5px;color:#e0e0e0;margin-top:4px;font-weight:600;"></div>
@@ -423,8 +423,8 @@
       <section class="watch-view" id="watchView">
         <div>
           <div class="ytp-box" id="ytpBox">
-            <video id="ytVideo" playsinline webkit-playsinline disableRemotePlayback controlsList="nodownload nofullscreen noremoteplayback"></video>
-            <audio id="ytAudio" preload="auto" style="display:none;"></audio>
+            <video id="ytVideo" playsinline webkit-playsinline referrerpolicy="no-referrer" preload="auto" disableRemotePlayback controlsList="nodownload nofullscreen noremoteplayback"></video>
+            <audio id="ytAudio" referrerpolicy="no-referrer" preload="auto" style="display:none;"></audio>
             <div class="ytp-spinner" id="ytpSpinner"><span></span></div>
             <div class="ytp-bezel" id="ytpBezel"></div>
             <div class="ytp-cc-box" id="ytpCcBox"></div>
@@ -632,7 +632,22 @@
       const overlay = document.getElementById('ytpOverlay');
       const spinner = document.getElementById('ytpSpinner');
       const ccBox = document.getElementById('ytpCcBox');
-      let isAdaptive = false, adaptiveAudioUrl = '', fallbackTried = false, hideTimer = null;
+      let isAdaptive = false, adaptiveAudioUrl = '', fallbackTried = false, hideTimer = null, stallTimer = null;
+      function triggerProxyFallback() {
+        if (!st.cur || fallbackTried) return;
+        fallbackTried = true;
+        clearTimeout(stallTimer);
+        const proxyVid = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=video`;
+        const proxyAud = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=audio`;
+        if (isAdaptive) {
+          adaptiveAudioUrl = proxyAud;
+          aud.src = proxyAud;
+          aud.load();
+        }
+        vid.src = proxyVid;
+        vid.load();
+        playBoth();
+      }
 
       const topBar = document.getElementById('ytTopBar');
       function startTopLoad() { topBar.classList.add('loading'); topBar.style.width = '38%'; setTimeout(() => { if (topBar.classList.contains('loading')) topBar.style.width = '76%'; }, 220); }
@@ -657,6 +672,10 @@
         if (isAdaptive && aud.readyState >= 1) { try { aud.currentTime = t; } catch (_) {} }
       }
       function playBoth() {
+        if (vid.readyState === 0 && st.cur && !fallbackTried && vid.src && !vid.src.includes('/api/proxy')) {
+          triggerProxyFallback();
+          return;
+        }
         const pv = vid.play();
         if (pv && pv.catch) pv.catch(() => { vid.muted = true; vid.play().then(() => setTimeout(() => { if (!isAdaptive) vid.muted = false; }, 120)).catch(() => {}); });
         if (isAdaptive && adaptiveAudioUrl) {
@@ -891,6 +910,7 @@
         showControlsTemp();
 
         const startVideoSrc = (srcUrl, adaptive, audioUrl) => {
+          clearTimeout(stallTimer);
           isAdaptive = !!adaptive && !!audioUrl;
           adaptiveAudioUrl = audioUrl || '';
           if (isAdaptive) { vid.muted = true; aud.src = adaptiveAudioUrl; aud.load(); }
@@ -898,12 +918,19 @@
           vid.src = srcUrl; vid.load();
           vid.onloadedmetadata = () => {
             vid.onloadedmetadata = null;
-            // Always start cleanly at 0:00 unless Modo DJ was explicitly activated by the user
+            clearTimeout(stallTimer);
             const startAt = (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) ? st.djCue : 0;
             try { vid.currentTime = startAt; if (isAdaptive && aud.readyState >= 1) aud.currentTime = startAt; } catch (_) {}
             playBoth();
           };
-          playBoth();
+          // 3.5s stall watchdog: if direct googlevideo URL stalls (403/CORS/range), auto-switch to local /api/proxy!
+          stallTimer = setTimeout(() => {
+            if (st.cur && vid.readyState < 2 && !fallbackTried) {
+              triggerProxyFallback();
+            }
+          }, 3500);
+          const pv = vid.play();
+          if (pv && pv.catch) pv.catch(() => {});
         };
 
         try {
@@ -1004,10 +1031,17 @@
       });
       vid.addEventListener('error', () => {
         if (!fallbackTried && st.cur) {
-          fallbackTried = true;
-          if (isAdaptive) { aud.src = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=audio`; aud.load(); }
-          vid.src = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=video`; vid.load(); playBoth();
+          triggerProxyFallback();
         } else spinner.classList.remove('show');
+      });
+      aud.addEventListener('error', () => {
+        if (isAdaptive && st.cur && aud.src && !aud.src.includes('/api/proxy')) {
+          const proxyAud = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=audio`;
+          adaptiveAudioUrl = proxyAud;
+          aud.src = proxyAud;
+          aud.load();
+          if (!vid.paused) aud.play().catch(() => {});
+        }
       });
       vid.addEventListener('timeupdate', () => {
         const c = vid.currentTime || 0, du = vid.duration || 0;
