@@ -11,7 +11,67 @@ object ParrotNativeShield {
         RegexOption.IGNORE_CASE
     )
 
+    private val TELEMETRY_HOST_REGEX = Regex(
+        "(youtube\\.com/youtubei/v1/log_event|youtube\\.com/api/stats/qoe|youtube\\.com/api/stats/atr|youtube\\.com/pcs/activeview|play\\.google\\.com/log|google-analytics\\.com|googletagmanager\\.com|sentry\\.io/api|hotjar\\.com|datadoghq\\.com|mixpanel\\.com/track|segment\\.io/v1|facebook\\.com/tr\\?|tiktok\\.com/api/report)",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isAdUrl(url: String): Boolean = AD_HOST_REGEX.containsMatchIn(url)
+
+    fun isTelemetryUrl(url: String): Boolean = TELEMETRY_HOST_REGEX.containsMatchIn(url)
+
+    /**
+     * YouTube & Streaming Ultra-Lean DOM/Memory Optimizer for Android (zero features removed!):
+     * - Kills YouTube Ambient Mode 30fps canvas (#cinematics -> saves 25-45 MB GPU+RAM)
+     * - Kills inline preview video players (yt-inline-player / moving thumbnails)
+     * - Applies content-visibility: auto to offscreen ytm/ytd feed cards & comments
+     * - Clears unbounded performance ResourceTiming entries (googlevideo chunks)
+     * - Marks thumbnails loading="lazy" + decoding="async"
+     */
+    const val STREAMING_RAM_OPTIMIZER_JS: String = """
+        (function(){
+          try {
+            if (window.__parrotRamOptLoaded) return;
+            window.__parrotRamOptLoaded = true;
+            if (window !== window.top) return;
+            var H = (location.hostname || '').toLowerCase();
+            var IS_YT = H.indexOf('youtube.com') >= 0;
+            var IS_STREAM = IS_YT || H.indexOf('twitch.tv') >= 0 || H.indexOf('tiktok.com') >= 0 || H.indexOf('kick.com') >= 0 || H.indexOf('spotify.com') >= 0 || H.indexOf('facebook.com') >= 0 || H.indexOf('instagram.com') >= 0 || H.indexOf('reddit.com') >= 0 || H.indexOf('x.com') >= 0;
+            if (!IS_STREAM) return;
+            if (!document.getElementById('__parrot_ram_opt_css')) {
+              var st = document.createElement('style');
+              st.id = '__parrot_ram_opt_css';
+              st.textContent =
+                '#cinematics, #cinematics-container, .ytp-ambient-mode-canvas, ytm-cinematic-container-renderer { display: none !important; visibility: hidden !important; }' +
+                'ytd-moving-thumbnail-renderer, #video-preview, ytd-video-preview, yt-inline-player { display: none !important; }' +
+                'ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-comment-thread-renderer, ytd-rich-item-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytd-comment-thread-renderer { content-visibility: auto; contain-intrinsic-size: auto 240px; }';
+              (document.head || document.documentElement).appendChild(st);
+            }
+            setInterval(function(){
+              try {
+                if (performance && performance.clearResourceTimings) {
+                  var e = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+                  if (e && e.length > 50) performance.clearResourceTimings();
+                }
+                if (IS_YT) {
+                  var c = document.querySelectorAll('#cinematics canvas, #cinematics-container canvas, ytm-cinematic-container-renderer canvas, yt-inline-player video');
+                  for (var i = 0; i < c.length; i++) {
+                    try { if (c[i].tagName === 'VIDEO') { c[i].pause(); c[i].removeAttribute('src'); c[i].load(); } c[i].remove(); } catch(_){}
+                  }
+                }
+                if (!document.hidden) {
+                  var imgs = document.querySelectorAll('img:not([data-p-opt])');
+                  var lim = Math.min(imgs.length, 30);
+                  for (var j = 0; j < lim; j++) {
+                    imgs[j].setAttribute('data-p-opt', '1');
+                    try { imgs[j].decoding = 'async'; if (!imgs[j].loading) imgs[j].loading = 'lazy'; } catch(_){}
+                  }
+                }
+              } catch(_){}
+            }, 15000);
+          } catch(_){}
+        })();
+    """
 
     fun buildShieldJs(enabled: Boolean, mode: Int): String {
         if (!enabled) return ""

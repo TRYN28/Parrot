@@ -1430,19 +1430,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val st = _uiState.value
             val activeId = st.activeTabId
             val activeIsInternal = st.activeTab.url.startsWith("parrot://")
-            val maxWarmInactive = if (aggressive) 0 else 1
+            val maxWarmInactive = if (aggressive || webViews.size > 2) 0 else 1
 
             val inactiveCandidates = ArrayList<String>()
             for ((id, wv) in webViews) {
                 val isVisibleActive = (id == activeId && !activeIsInternal)
                 if (isVisibleActive) {
-                    runCatching { wv.onResume() }
+                    runCatching {
+                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                        wv.onResume()
+                    }
                     continue
                 }
                 if (shouldKeepTabAliveInBackground(id)) {
+                    runCatching { wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false) }
                     continue
                 }
-                runCatching { wv.onPause() }
+                runCatching {
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+                    wv.onPause()
+                }
                 inactiveCandidates.add(id)
             }
 

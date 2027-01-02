@@ -103,7 +103,9 @@ fun createConfiguredWebView(
             null
         )
 
-        addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotExtBridge")
+        val sharedBridge = ParrotExtBridge(context, viewModel)
+        addJavascriptInterface(sharedBridge, "ParrotExtBridge")
+        addJavascriptInterface(sharedBridge, "ParrotStoreBridge")
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(!tab.isIncognito)
@@ -145,7 +147,6 @@ fun createConfiguredWebView(
             )
         }
 
-        addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotStoreBridge")
         setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val lowerUrl = url.lowercase().substringBefore("?")
             if (lowerUrl.endsWith(".crx") || mimetype == "application/x-chrome-extension") {
@@ -203,6 +204,9 @@ fun createConfiguredWebView(
                             videoUrl = if (isVideo) clean else ""
                         )
                     }
+                }
+                if (ParrotNativeShield.isTelemetryUrl(reqUrl)) {
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
                 val stAb = viewModel.uiState.value
                 if (stAb.adblockEnabled && (stAb.abMode == 1 || stAb.abMode == 5) && (RustCore.shouldBlockUrl(reqUrl) || ParrotNativeShield.isAdUrl(reqUrl))) {
@@ -295,6 +299,7 @@ fun createConfiguredWebView(
                     )
                     if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
                 }
+                view?.evaluateJavascript(ParrotNativeShield.STREAMING_RAM_OPTIMIZER_JS, null)
                 injectSpaAndVideoCornerButton(view)
                 injectExtensions(view, viewModel, u, "document_idle")
             }
@@ -872,7 +877,9 @@ fun ExtensionPopupWebView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                addJavascriptInterface(ParrotExtBridge(context, viewModel), "ParrotExtBridge")
+                val sharedBridge = ParrotExtBridge(context, viewModel)
+        addJavascriptInterface(sharedBridge, "ParrotExtBridge")
+        addJavascriptInterface(sharedBridge, "ParrotStoreBridge")
                 isVerticalScrollBarEnabled = true
                 isNestedScrollingEnabled = true
                 setOnTouchListener { v, _ ->
