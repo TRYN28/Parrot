@@ -30,6 +30,35 @@
     @keyframes fadeUp { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes seekPop { 0% { opacity: 0; transform: translateY(-50%) scale(.82); } 30% { opacity: 1; transform: translateY(-50%) scale(1.04); } 100% { opacity: 0; transform: translateY(-50%) scale(1); } }
+    @keyframes ytpBezelAnim { 0% { opacity: 0; transform: translate(-50%,-50%) scale(.65); } 25% { opacity: .95; transform: translate(-50%,-50%) scale(1); } 100% { opacity: 0; transform: translate(-50%,-50%) scale(1.38); } }
+    @keyframes ytpMenuSlide { from { opacity: 0; transform: translate3d(10px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+    @keyframes ytpPopupIn { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(.94); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+    @keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+    @keyframes likeBurst { 0% { transform: scale(1); } 35% { transform: scale(1.32) rotate(-10deg); } 70% { transform: scale(.92) rotate(4deg); } 100% { transform: scale(1); } }
+
+    /* Authentic YouTube Red Top Loading Bar */
+    .yt-top-bar { position: fixed; top: 0; left: 0; height: 2.5px; width: 0%; background: var(--red); z-index: 200; opacity: 0; transition: width .28s var(--ease), opacity .22s ease; box-shadow: 0 0 8px rgba(255,0,0,.6); pointer-events: none; }
+    .yt-top-bar.loading { opacity: 1; }
+
+    /* Authentic YouTube Shimmer Skeleton Cards */
+    .skel-card { display: flex; flex-direction: column; gap: 10px; }
+    .skel-box { background: linear-gradient(90deg, #1d1d1d 25%, #2a2a2a 50%, #1d1d1d 75%); background-size: 800px 100%; animation: shimmer 1.3s infinite linear; border-radius: 12px; }
+    .skel-thumb { aspect-ratio: 16 / 9; width: 100%; }
+    .skel-row { display: flex; gap: 12px; align-items: flex-start; }
+    .skel-ava { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; }
+    .skel-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
+    .skel-line { height: 13px; border-radius: 6px; }
+
+    /* Authentic YouTube Center Play/Pause Bezel */
+    .ytp-bezel { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.62); color: #fff; display: grid; place-items: center; pointer-events: none; opacity: 0; z-index: 12; }
+    .ytp-bezel.show { animation: ytpBezelAnim .52s var(--ease) forwards; }
+    .ytp-bezel svg { width: 30px; height: 30px; }
+    .ytp-ctl#ytpGearBtn svg { transition: transform .22s var(--ease); }
+    .ytp-ctl#ytpGearBtn.rotated svg { transform: rotate(35deg); }
+    .ytp-vol-group { display: inline-flex; align-items: center; gap: 2px; }
+    .ytp-vol-group .ytp-vol { width: 0; opacity: 0; transition: width .2s var(--ease), opacity .18s ease, margin .2s ease; margin-left: 0; }
+    .ytp-vol-group:hover .ytp-vol, .ytp-vol-group:focus-within .ytp-vol { width: 66px; opacity: 1; margin-left: 4px; }
+    .like-pop svg { animation: likeBurst .42s var(--ease); }
 
     .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; transition: background-color .15s ease, transform .14s ease; white-space: nowrap; }
     .pill:active { transform: scale(.95); }
@@ -170,9 +199,11 @@
       background: rgba(24,24,24,.94); backdrop-filter: blur(12px);
       border-radius: 12px; padding: 8px 0;
       box-shadow: 0 12px 34px rgba(0,0,0,.78);
+      transform-origin: bottom right;
       display: none; flex-direction: column;
     }
-    .ytp-settings-popup.open { display: flex; }
+    .ytp-settings-popup.open { display: flex; animation: ytpPopupIn .18s var(--ease) both; }
+    .ytp-settings-popup .ytp-panel-inner { animation: ytpMenuSlide .16s var(--ease) both; display: flex; flex-direction: column; }
     .ytp-menu-hdr { display: flex; align-items: center; gap: 10px; padding: 8px 14px 10px; border-bottom: 1px solid rgba(255,255,255,.12); font-size: 13.5px; font-weight: 700; cursor: pointer; }
     .ytp-menu-hdr:hover { background: rgba(255,255,255,.08); }
     .ytp-menu-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; font-size: 13px; color: #f1f1f1; text-align: left; }
@@ -270,6 +301,7 @@
   </style>
 </head>
 <body>
+  <div class="yt-top-bar" id="ytTopBar"></div>
   <header class="yt-header">
     <div class="yt-left">
       <button class="icon-btn" id="guideToggleBtn" title="Menú"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
@@ -362,6 +394,7 @@
             <video id="ytVideo" playsinline webkit-playsinline disableRemotePlayback controlsList="nodownload nofullscreen noremoteplayback"></video>
             <audio id="ytAudio" preload="auto" style="display:none;"></audio>
             <div class="ytp-spinner" id="ytpSpinner"><span></span></div>
+            <div class="ytp-bezel" id="ytpBezel"></div>
             <div class="ytp-cc-box" id="ytpCcBox"></div>
             <div class="ytp-stats-box" id="ytpStatsBox"></div>
             <div class="ytp-fs-toast" id="ytpFsToast"></div>
@@ -385,8 +418,10 @@
                   <div class="ytp-bar-group">
                     <button class="ytp-ctl" id="ytpPlay" title="Reproducir / Pausar (K)"><svg id="ytpPlayIco" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
                     <button class="ytp-ctl" id="ytpNext" title="Siguiente"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
-                    <button class="ytp-ctl hide-sm" id="ytpMuteBtn" title="Silenciar (M)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
-                    <input type="range" class="ytp-vol hide-sm" id="ytpVol" min="0" max="1" step="0.05" value="1" />
+                    <span class="ytp-vol-group hide-sm">
+                      <button class="ytp-ctl" id="ytpMuteBtn" title="Silenciar (M)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
+                      <input type="range" class="ytp-vol" id="ytpVol" min="0" max="1" step="0.05" value="1" />
+                    </span>
                     <span id="ytpTime" style="font-size:12.5px;font-weight:500;margin-left:6px;">0:00 / 0:00</span>
                   </div>
                   <div class="ytp-bar-group">
@@ -535,7 +570,7 @@
         subs: saved.subs || [],
         autoplay: saved.autoplay !== false,
         quality: saved.quality || 'flac',
-        dj: !!saved.dj,
+        dj: false,
         djCue: saved.djCue ?? 8,
         queue: [], idx: -1, cur: null, curChId: '',
         streamInfo: null, subbed: false, inFeedSub: false, accountConnected: false,
@@ -562,6 +597,24 @@
       const ccBox = document.getElementById('ytpCcBox');
       let isAdaptive = false, adaptiveAudioUrl = '', fallbackTried = false, hideTimer = null;
 
+      const topBar = document.getElementById('ytTopBar');
+      function startTopLoad() { topBar.classList.add('loading'); topBar.style.width = '38%'; setTimeout(() => { if (topBar.classList.contains('loading')) topBar.style.width = '76%'; }, 220); }
+      function finishTopLoad() { topBar.style.width = '100%'; setTimeout(() => { topBar.classList.remove('loading'); topBar.style.width = '0%'; }, 260); }
+      function renderSkeletonGrid(count) {
+        const g = document.getElementById('vidGrid'); g.innerHTML = '';
+        for (let i = 0; i < (count || 8); i++) {
+          const d = document.createElement('div'); d.className = 'skel-card';
+          d.innerHTML = '<div class="skel-box skel-thumb"></div><div class="skel-row"><div class="skel-box skel-ava"></div><div class="skel-lines"><div class="skel-box skel-line" style="width:88%;"></div><div class="skel-box skel-line" style="width:58%;"></div></div></div>';
+          g.appendChild(d);
+        }
+      }
+      function flashBezel(isPlay) {
+        const bz = document.getElementById('ytpBezel');
+        bz.innerHTML = isPlay ? '<polygon points="8 5 19 12 8 19 8 5" fill="currentColor"/>' : '<rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/>';
+        bz.innerHTML = `<svg viewBox="0 0 24 24">${bz.innerHTML}</svg>`;
+        bz.classList.remove('show'); void bz.offsetWidth; bz.classList.add('show');
+      }
+
       function setMediaTime(t) {
         vid.currentTime = t;
         if (isAdaptive && aud.readyState >= 1) { try { aud.currentTime = t; } catch (_) {} }
@@ -571,7 +624,7 @@
         if (pv && pv.catch) pv.catch(() => { vid.muted = true; vid.play().then(() => setTimeout(() => { if (!isAdaptive) vid.muted = false; }, 120)).catch(() => {}); });
         if (isAdaptive && adaptiveAudioUrl) {
           vid.muted = true;
-          try { if (Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.25) aud.currentTime = vid.currentTime || 0; } catch (_) {}
+          try { if (aud.readyState >= 1 && Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.35) aud.currentTime = vid.currentTime || 0; } catch (_) {}
           aud.playbackRate = vid.playbackRate || 1;
           aud.play().catch(() => {});
         } else { vid.muted = false; aud.pause(); }
@@ -666,9 +719,9 @@
         return false;
       };
       window.parrotMusicAction = (cmd) => {
-        if (cmd === 'play') playBoth();
-        else if (cmd === 'pause') pauseBoth();
-        else if (cmd === 'toggle') { if (vid.paused) playBoth(); else pauseBoth(); }
+        if (cmd === 'play') { playBoth(); flashBezel(true); }
+        else if (cmd === 'pause') { pauseBoth(); flashBezel(false); }
+        else if (cmd === 'toggle') { if (vid.paused) { playBoth(); flashBezel(true); } else { pauseBoth(); flashBezel(false); } }
         else if (cmd === 'next') playNext();
         else if (cmd === 'prev') playPrev();
         setTimeout(syncNowPlaying, 120);
@@ -795,9 +848,11 @@
           if (isAdaptive) { vid.muted = true; aud.src = adaptiveAudioUrl; aud.load(); }
           else { vid.muted = false; aud.pause(); aud.removeAttribute('src'); }
           vid.src = srcUrl; vid.load();
-          vid.oncanplay = () => {
-            vid.oncanplay = null;
-            if (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) setMediaTime(st.djCue);
+          vid.onloadedmetadata = () => {
+            vid.onloadedmetadata = null;
+            // Always start cleanly at 0:00 unless Modo DJ was explicitly activated by the user
+            const startAt = (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) ? st.djCue : 0;
+            try { vid.currentTime = startAt; if (isAdaptive && aud.readyState >= 1) aud.currentTime = startAt; } catch (_) {}
             playBoth();
           };
           playBoth();
@@ -916,8 +971,8 @@
             document.getElementById('ytpProgBuf').style.width = Math.min(100, (bufEnd / du) * 100) + '%';
           }
         }
-        if (isAdaptive && !vid.paused && aud.readyState >= 2) {
-          if (Math.abs((aud.currentTime || 0) - c) > 0.35) { try { aud.currentTime = c; } catch (_) {} }
+        if (isAdaptive && !vid.paused && aud.readyState >= 2 && c > 0.5) {
+          if (Math.abs((aud.currentTime || 0) - c) > 0.45) { try { aud.currentTime = c; } catch (_) {} }
           if (aud.paused) aud.play().catch(() => {});
         }
         if (st.ccEnabled && st.ccCues.length) {
@@ -983,12 +1038,13 @@
       }
 
       async function loadBrowse(browseId, showChips) {
+        startTopLoad();
         st.activeBrowseId = browseId; st.activeQuery = ''; st.browseCont = ''; st.inFeedSub = browseId !== 'FEwhat_to_watch';
         minimizeToFeed();
         document.getElementById('chBannerWrap').classList.remove('open');
         document.getElementById('ytChips').style.display = showChips ? 'flex' : 'none';
         document.getElementById('sectionBar').style.display = 'none';
-        document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);padding:12px 0;">Cargando YouTube...</p>';
+        renderSkeletonGrid(8);
         try {
           const r = await fetch(`/api/yt/browse?id=${encodeURIComponent(browseId)}`);
           const d = await r.json();
@@ -998,21 +1054,24 @@
         } catch (_) {
           document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Error de conexión.</p>';
         }
+        finishTopLoad();
       }
 
       async function loadQuery(q, isSub) {
+        startTopLoad();
         st.inFeedSub = !!isSub; st.activeQuery = q; st.activeBrowseId = ''; st.browseCont = ''; st.pageIdx = 0;
         minimizeToFeed();
         document.getElementById('chBannerWrap').classList.remove('open');
         document.getElementById('ytChips').style.display = 'flex';
         document.getElementById('sectionBar').style.display = 'none';
-        document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);padding:12px 0;">Buscando en YouTube...</p>';
+        renderSkeletonGrid(8);
         try {
           const r = await fetch(`/api/search?mode=youtube&q=${encodeURIComponent(q)}`);
           const d = await r.json();
           appendGridItems(d.tracks || [], true);
           document.getElementById('infiniteSentinel').textContent = 'Desliza para más resultados';
         } catch (_) {}
+        finishTopLoad();
       }
 
       const EXTRA_PAGES = ['MrBeast Ibai Luisito Comunica viral', 'musica oficial exitos 2025', 'tecnologia ciencia reviews', 'gaming minecraft valorant', 'cocina recetas faciles', 'documentales viajes historia'];
@@ -1306,8 +1365,9 @@
       }
       document.getElementById('ytpGearBtn').onclick = (e) => {
         e.stopPropagation();
-        if (ytpPopup.classList.contains('open')) { ytpPopup.classList.remove('open'); showControlsTemp(); }
-        else { renderYtpMenu('main'); ytpPopup.classList.add('open'); clearTimeout(hideTimer); overlay.classList.remove('hidden'); }
+        const gb = document.getElementById('ytpGearBtn');
+        if (ytpPopup.classList.contains('open')) { ytpPopup.classList.remove('open'); gb.classList.remove('rotated'); showControlsTemp(); }
+        else { renderYtpMenu('main'); ytpPopup.classList.add('open'); gb.classList.add('rotated'); clearTimeout(hideTimer); overlay.classList.remove('hidden'); }
       };
 
       function syncAutoplayUi() {
@@ -1341,11 +1401,15 @@
         st.subs = st.subbed ? [ch, ...st.subs.filter(x => x !== ch)] : st.subs.filter(x => x !== ch);
         save(); e.currentTarget.textContent = st.subbed ? 'Suscrito' : 'Suscribirse'; e.currentTarget.className = st.subbed ? 'pill dark' : 'pill white';
       };
-      document.getElementById('wLikeBtn').onclick = () => {
+      document.getElementById('wLikeBtn').onclick = (e) => {
         if (!st.cur) return;
+        const b = e.currentTarget;
         const ex = st.likes.some(x => x.id === st.cur.id);
         st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes];
-        save(); toast(ex ? 'Quitado de Me gusta' : 'Añadido a Me gusta');
+        save();
+        b.classList.remove('like-pop'); void b.offsetWidth; b.classList.add('like-pop');
+        b.style.color = ex ? '#fff' : '#3ea6ff';
+        toast(ex ? 'Quitado de Me gusta' : 'Añadido a Me gusta');
       };
       document.getElementById('wDislikeBtn').onclick = () => toast('Marcado como No me gusta');
       document.getElementById('wShareBtn').onclick = () => {
