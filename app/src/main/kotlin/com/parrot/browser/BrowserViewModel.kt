@@ -3321,14 +3321,49 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun interceptYouTubeUrl(url: String): String? {
+        val low = url.lowercase()
+        if (low.contains("classic=1") || low.contains("studio.youtube.com") || low.contains("music.youtube.com") ||
+            low.contains("accounts.google.com") || low.contains("/embed/") || low.contains("/account") || low.contains("/signin")
+        ) return null
+        val port = ParrotMusicServer.PORT
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host == "youtu.be") {
+            val id = uri.lastPathSegment.orEmpty()
+            if (id.length >= 8) return "http://127.0.0.1:$port/player?mode=youtube&v=$id"
+        }
+        if (host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com") {
+            val path = uri.path.orEmpty()
+            if (path.startsWith("/shorts/")) {
+                val id = path.removePrefix("/shorts/").substringBefore("/")
+                return if (id.length >= 8) "http://127.0.0.1:$port/player?mode=youtube&shorts=1&v=$id"
+                else "http://127.0.0.1:$port/player?mode=youtube&shorts=1"
+            }
+            val v = uri.getQueryParameter("v").orEmpty()
+            if (v.length >= 8) return "http://127.0.0.1:$port/player?mode=youtube&v=$v"
+            val sq = uri.getQueryParameter("search_query").orEmpty()
+            if (sq.isNotBlank()) return "http://127.0.0.1:$port/player?mode=youtube&q=${Uri.encode(sq)}"
+            if (path.startsWith("/@")) {
+                val ch = path.removePrefix("/@").substringBefore("/")
+                if (ch.isNotBlank()) return "http://127.0.0.1:$port/player?mode=youtube&ch=${Uri.encode(ch)}"
+            }
+            if (path.isBlank() || path == "/") {
+                return "http://127.0.0.1:$port/player?mode=youtube"
+            }
+        }
+        return null
+    }
+
     fun navigateActiveTab(rawInput: String) {
         val low = rawInput.trim().lowercase()
-        val resolved = when (low) {
+        val rawResolved = when (low) {
             "parrot://youtube", "parrot://yt" -> "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=youtube"
             "parrot://ytmusic", "parrot://youtubemusic" -> "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=ytmusic"
             "parrot://spotify" -> "http://127.0.0.1:${ParrotMusicServer.PORT}/player?mode=spotify"
             else -> RustCore.resolveInput(rawInput, _uiState.value.searchEngine.key)
         }
+        val resolved = interceptYouTubeUrl(rawResolved) ?: rawResolved
         val tabId = _uiState.value.activeTabId
         _uiState.update { state ->
             state.copy(

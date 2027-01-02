@@ -725,9 +725,259 @@ object ParrotMusicServer {
                         }
                         sendHttp(out, "200 OK", "application/json", "{\"ok\":true}".toByteArray())
                     }
+                    "/api/yt/suggest" -> {
+                        val res = fetchYtSuggestions(params["q"].orEmpty())
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/yt/watch" -> {
+                        val res = fetchYtWatchMetadata(params["id"].orEmpty())
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/yt/comments" -> {
+                        val res = fetchYtComments(params["token"].orEmpty())
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
+                    }
+                    "/api/yt/shorts" -> {
+                        val q = params["q"]?.takeIf { it.isNotBlank() } ?: "shorts virales 2025"
+                        val arr = JSONArray()
+                        searchOfficialTracks("$q #shorts", "youtube").take(24).forEach { arr.put(it.toJson("youtube")) }
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", JSONObject().put("shorts", arr).toString().toByteArray())
+                    }
+                    "/api/yt/channel" -> {
+                        val id = params["id"].orEmpty()
+                        val arr = JSONArray()
+                        searchOfficialTracks(id, "youtube").forEach { arr.put(it.toJson("youtube")) }
+                        sendHttp(out, "200 OK", "application/json; charset=utf-8", JSONObject().put("name", id).put("tracks", arr).toString().toByteArray())
+                    }
                     else -> sendHttp(out, "404 Not Found", "text/plain", "Not found".toByteArray())
                 }
             }
         }
+    }
+
+    private fun ytText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val simple = obj.optString("simpleText", "")
+        if (simple.isNotEmpty()) return simple
+        val content = obj.optString("content", "")
+        if (content.isNotEmpty()) return content
+        val runs = obj.optJSONArray("runs") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until runs.length()) {
+            sb.append(runs.optJSONObject(i)?.optString("text", "").orEmpty())
+        }
+        return sb.toString()
+    }
+
+    private fun fetchYtSuggestions(query: String): JSONObject {
+        val arr = JSONArray()
+        val q = query.trim()
+        if (q.isEmpty()) return JSONObject().put("suggestions", arr)
+        runCatching {
+            val enc = URLEncoder.encode(q, "UTF-8")
+            val conn = (URL("https://suggestqueries-clients6.google.com/complete/search?client=youtube&ds=yt&q=$enc").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000; readTimeout = 5000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+            }
+            val txt = conn.inputStream.bufferedReader().readText()
+            val s = txt.indexOf('['); val e = txt.lastIndexOf(']')
+            if (s >= 0 && e > s) {
+                val root = JSONArray(txt.substring(s, e + 1))
+                val list = root.optJSONArray(1)
+                if (list != null) {
+                    for (i in 0 until minOf(list.length(), 8)) {
+                        val item = list.optJSONArray(i)?.optString(0).orEmpty()
+                        if (item.isNotEmpty()) arr.put(item)
+                    }
+                }
+            }
+        }
+        return JSONObject().put("suggestions", arr)
+    }
+
+    private fun collectCompactVideos(node: Any?, out: JSONArray) {
+        if (out.length() >= 24 || node == null) return
+        when (node) {
+            is JSONObject -> {
+                val cv = node.optJSONObject("compactVideoRenderer")
+                if (cv != null) {
+                    val id = cv.optString("videoId", "")
+                    val title = ytText(cv.optJSONObject("title"))
+                    if (id.isNotEmpty() && title.isNotEmpty()) {
+                        out.put(JSONObject().apply {
+                            put("id", id)
+                            put("title", title)
+                            put("artist", ytText(cv.optJSONObject("longBylineText")).ifEmpty { "YouTube" })
+                            put("views", ytText(cv.optJSONObject("shortViewCountText")))
+                            put("duration", ytText(cv.optJSONObject("lengthText")))
+                            put("thumbnail", "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                        })
+                    }
+                }
+                val it = node.keys()
+                while (it.hasNext() && out.length() < 24) {
+                    collectCompactVideos(node.opt(it.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.length() >= 24) break
+                    collectCompactVideos(node.opt(i), out)
+                }
+            }
+        }
+    }
+
+    private fun findCommentsToken(node: Any?): String? {
+        when (node) {
+            is JSONObject -> {
+                val sec = node.optJSONObject("itemSectionRenderer")
+                if (sec != null && sec.optString("targetId") == "comments-section") {
+                    val tok = sec.optJSONArray("contents")?.optJSONObject(0)
+                        ?.optJSONObject("continuationItemRenderer")
+                        ?.optJSONObject("continuationEndpoint")
+                        ?.optJSONObject("continuationCommand")
+                        ?.optString("token", "")
+                    if (!tok.isNullOrEmpty()) return tok
+                }
+                val it = node.keys()
+                while (it.hasNext()) {
+                    val found = findCommentsToken(node.opt(it.next()))
+                    if (found != null) return found
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findCommentsToken(node.opt(i))
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
+    }
+
+    private fun fetchYtWatchMetadata(videoId: String): JSONObject {
+        val res = JSONObject().put("id", videoId)
+        val related = JSONArray()
+        runCatching {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "WEB"); put("clientVersion", "2.20250501.00.00"); put("hl", "es"); put("gl", "US")
+                }))
+                put("videoId", videoId)
+            }
+            val conn = (URL("https://www.youtube.com/youtubei/v1/next?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 7000; readTimeout = 7000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Origin", "https://www.youtube.com")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val data = JSONObject(conn.inputStream.bufferedReader().readText())
+            val contents = data.optJSONObject("contents")?.optJSONObject("twoColumnWatchNextResults")
+                ?.optJSONObject("results")?.optJSONObject("results")?.optJSONArray("contents")
+            if (contents != null) {
+                for (i in 0 until contents.length()) {
+                    val item = contents.optJSONObject(i) ?: continue
+                    item.optJSONObject("videoPrimaryInfoRenderer")?.let { p ->
+                        res.put("title", ytText(p.optJSONObject("title")))
+                        res.put("views", ytText(p.optJSONObject("viewCount")?.optJSONObject("videoViewCountRenderer")?.optJSONObject("viewCount")))
+                        res.put("date", ytText(p.optJSONObject("dateText")))
+                        val btns = p.optJSONObject("videoActions")?.optJSONObject("menuRenderer")?.optJSONArray("topLevelButtons")
+                        if (btns != null) {
+                            for (j in 0 until btns.length()) {
+                                val lt = btns.optJSONObject(j)?.optJSONObject("segmentedLikeDislikeButtonViewModel")
+                                    ?.optJSONObject("likeButtonViewModel")?.optJSONObject("likeButtonViewModel")
+                                    ?.optJSONObject("toggleButtonViewModel")?.optJSONObject("toggleButtonViewModel")
+                                    ?.optJSONObject("defaultButtonViewModel")?.optJSONObject("buttonViewModel")
+                                    ?.optString("title", "")
+                                if (!lt.isNullOrEmpty()) res.put("likes", lt)
+                            }
+                        }
+                    }
+                    item.optJSONObject("videoSecondaryInfoRenderer")?.let { s ->
+                        val owner = s.optJSONObject("owner")?.optJSONObject("videoOwnerRenderer")
+                        res.put("channel_name", ytText(owner?.optJSONObject("title")))
+                        res.put("channel_id", owner?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId", "").orEmpty())
+                        res.put("channel_avatar", owner?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url", "").orEmpty())
+                        res.put("subscribers", ytText(owner?.optJSONObject("subscriberCountText")))
+                        val desc = ytText(s.optJSONObject("attributedDescription")).ifEmpty { ytText(s.optJSONObject("description")) }
+                        res.put("description", desc)
+                    }
+                }
+            }
+            collectCompactVideos(data.optJSONObject("contents")?.optJSONObject("twoColumnWatchNextResults")?.optJSONObject("secondaryResults"), related)
+            res.put("comments_token", findCommentsToken(data).orEmpty())
+        }
+        res.put("related", related)
+        return res
+    }
+
+    private fun collectComments(node: Any?, out: JSONArray) {
+        if (out.length() >= 30 || node == null) return
+        when (node) {
+            is JSONObject -> {
+                val cp = node.optJSONObject("commentEntityPayload")
+                if (cp != null) {
+                    val text = cp.optJSONObject("properties")?.optJSONObject("content")?.optString("content", "").orEmpty()
+                    if (text.isNotEmpty()) {
+                        out.put(JSONObject().apply {
+                            put("author", cp.optJSONObject("author")?.optString("displayName", "Usuario").orEmpty())
+                            put("avatar", cp.optJSONObject("author")?.optString("avatarThumbnailUrl", "").orEmpty())
+                            put("time", cp.optJSONObject("properties")?.optString("publishedTime", "").orEmpty())
+                            put("text", text)
+                            put("likes", cp.optJSONObject("toolbar")?.optString("likeCountNotliked", "0").orEmpty())
+                        })
+                    }
+                } else {
+                    val cr = node.optJSONObject("commentRenderer")
+                    if (cr != null) {
+                        val text = ytText(cr.optJSONObject("contentText"))
+                        if (text.isNotEmpty()) {
+                            out.put(JSONObject().apply {
+                                put("author", ytText(cr.optJSONObject("authorText")))
+                                put("avatar", cr.optJSONObject("authorThumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url", "").orEmpty())
+                                put("time", ytText(cr.optJSONObject("publishedTimeText")))
+                                put("text", text)
+                                put("likes", ytText(cr.optJSONObject("voteCount")))
+                            })
+                        }
+                    }
+                }
+                val it = node.keys()
+                while (it.hasNext() && out.length() < 30) {
+                    collectComments(node.opt(it.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.length() >= 30) break
+                    collectComments(node.opt(i), out)
+                }
+            }
+        }
+    }
+
+    private fun fetchYtComments(token: String): JSONObject {
+        val arr = JSONArray()
+        if (token.isBlank()) return JSONObject().put("comments", arr)
+        runCatching {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().put("client", JSONObject().apply {
+                    put("clientName", "WEB"); put("clientVersion", "2.20250501.00.00"); put("hl", "es"); put("gl", "US")
+                }))
+                put("continuation", token)
+            }
+            val conn = (URL("https://www.youtube.com/youtubei/v1/next?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 7000; readTimeout = 7000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Origin", "https://www.youtube.com")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val data = JSONObject(conn.inputStream.bufferedReader().readText())
+            collectComments(data, arr)
+        }
+        return JSONObject().put("comments", arr)
     }
 }

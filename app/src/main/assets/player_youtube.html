@@ -68,11 +68,15 @@
     .yt-brand { display: flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 800; letter-spacing: -.03em; cursor: pointer; }
     .yt-logo-box { width: 30px; height: 21px; border-radius: 6px; background: var(--red); display: grid; place-items: center; color: #fff; }
     .yt-logo-box svg { width: 12px; height: 12px; }
-    .yt-search-wrap { flex: 1; max-width: 560px; display: flex; align-items: center; background: #141414; border-radius: 999px; overflow: hidden; }
-    .yt-search-wrap input { flex: 1; padding: 9px 15px; font-size: 14px; color: #fff; }
+    .yt-search-wrap { position: relative; flex: 1; max-width: 560px; display: flex; align-items: center; background: #141414; border-radius: 999px; overflow: visible; }
+    .yt-search-wrap input { flex: 1; padding: 9px 15px; font-size: 14px; color: #fff; border-radius: 999px 0 0 999px; }
     .yt-search-wrap input::placeholder { color: var(--muted); }
-    .yt-search-btn { padding: 9px 16px; background: var(--surface-hi); color: #fff; display: grid; place-items: center; }
+    .yt-search-btn { padding: 9px 16px; background: var(--surface-hi); color: #fff; display: grid; place-items: center; border-radius: 0 999px 999px 0; }
     .yt-search-btn svg { width: 17px; height: 17px; }
+    .yt-suggest-box { position: absolute; top: calc(100% + 6px); left: 0; right: 0; background: #1e1e1e; border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,.72); padding: 6px 0; z-index: 90; display: none; max-height: 320px; overflow-y: auto; }
+    .yt-suggest-box.open { display: block; }
+    .yt-suggest-item { padding: 9px 16px; font-size: 13.5px; color: #f1f1f1; cursor: pointer; display: flex; align-items: center; gap: 10px; }
+    .yt-suggest-item:hover, .yt-suggest-item.sel { background: #2d2d2d; }
     .yt-right { display: flex; align-items: center; gap: 8px; }
 
     /* Shell */
@@ -163,6 +167,29 @@
     .lyrics-scroll { max-height: 54dvh; overflow-y: auto; white-space: pre-wrap; font-size: 14.5px; line-height: 1.75; color: #ececec; }
     input[type="range"] { width: 100%; accent-color: var(--red); }
 
+    /* Watch Theater Mode, Description Box, Comments & Shorts View */
+    .watch-view.theater { grid-template-columns: 1fr !important; }
+    .watch-view.theater .ytp-box { max-height: 76dvh; }
+    .desc-box { margin-top: 12px; background: var(--surface); border-radius: 12px; padding: 12px 14px; font-size: 13px; line-height: 1.55; color: #e2e2e2; cursor: pointer; }
+    .desc-meta { font-weight: 700; color: #fff; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 12.5px; }
+    .desc-text { white-space: pre-wrap; word-break: break-word; max-height: 62px; overflow: hidden; }
+    .desc-box.expanded .desc-text { max-height: none; }
+    .desc-ts { color: #3ea6ff; font-weight: 600; cursor: pointer; }
+    .desc-ts:hover { text-decoration: underline; }
+    .comments-wrap { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .comment-row { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
+    .comment-ava { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: var(--surface-hi); flex-shrink: 0; }
+    .comment-head { font-size: 12px; font-weight: 700; color: #f1f1f1; display: flex; gap: 8px; align-items: center; }
+    .comment-head span { font-weight: 400; color: var(--muted); font-size: 11px; }
+    .comment-body { color: #e5e5e5; margin-top: 3px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+    .shorts-view { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: calc(100dvh - 130px); }
+    .shorts-view.open { display: flex; }
+    .shorts-stage { position: relative; width: min(370px, 92vw); aspect-ratio: 9 / 16; max-height: calc(100dvh - 165px); border-radius: 16px; overflow: hidden; background: #000; box-shadow: 0 20px 50px rgba(0,0,0,.65); }
+    .shorts-stage video { width: 100%; height: 100%; object-fit: cover; background: #000; }
+    .shorts-info { position: absolute; left: 12px; right: 64px; bottom: 14px; text-shadow: 0 2px 8px rgba(0,0,0,.9); pointer-events: none; }
+    .shorts-actions { position: absolute; right: 10px; bottom: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .vol-wrap { display: inline-flex; align-items: center; gap: 6px; }
+    .vol-wrap input { width: 68px; accent-color: #fff; }
     .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #fff; color: #0f0f0f; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 95; }
     .toast.show { opacity: 1; }
 
@@ -210,11 +237,13 @@
       <img src="https://www.google.com/s2/favicons?domain=youtube.com&sz=128" alt="YouTube" style="width:26px;height:26px;object-fit:contain;" />
       <span>YouTube</span>
     </div>
-    <form class="yt-search-wrap" id="searchForm">
-      <input id="searchInput" type="text" placeholder="Buscar en YouTube..." />
+    <form class="yt-search-wrap" id="searchForm" autocomplete="off">
+      <input id="searchInput" type="text" placeholder="Buscar en YouTube..." autocomplete="off" />
       <button type="submit" class="yt-search-btn" aria-label="Buscar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg></button>
+      <div class="yt-suggest-box" id="suggestBox"></div>
     </form>
     <div class="yt-right">
+      <button class="pill dark hide-sm" id="classicWebBtn" title="Abrir en www.youtube.com clásico">Web clásica</button>
       <button class="pill dark hide-sm" id="openGearHeader">Ajustes</button>
       <button class="pill white" id="accountBtn">Conectar</button>
     </div>
@@ -223,6 +252,8 @@
   <div class="yt-shell">
     <aside class="yt-rail">
       <button class="rail-item active" data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Principal</span></button>
+      <button class="rail-item" data-tab="shorts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="3" width="10" height="18" rx="3"/><polygon points="10.5 9.5 15 12 10.5 14.5" fill="currentColor" stroke="none"/></svg><span>Shorts</span></button>
+      <button class="rail-item" data-tab="subs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M7 3h10"/></svg><span>Suscripciones</span></button>
       <button class="rail-item" data-tab="music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Música oficial</span></button>
       <button class="rail-item" data-tab="likes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg><span>Me gusta</span></button>
       <button class="rail-item" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Historial</span></button>
@@ -236,6 +267,22 @@
         <div class="vid-grid" id="vidGrid"></div>
         <div class="infinite-sentinel" id="infiniteSentinel">Desliza para cargar más videos...</div>
       </div>
+
+      <!-- Reverse-Engineered Vertical Shorts Player -->
+      <section class="shorts-view" id="shortsView">
+        <div class="shorts-stage">
+          <video id="shortsVideo" playsinline webkit-playsinline loop></video>
+          <div class="shorts-info">
+            <div id="shortsTitle" style="font-size:14px;font-weight:800;line-height:1.3;">Cargando Shorts...</div>
+            <div id="shortsCh" style="font-size:12px;color:#ddd;margin-top:3px;"></div>
+          </div>
+          <div class="shorts-actions">
+            <button class="circle dark" id="shortsPrev" title="Short anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m18 15-6-6-6 6"/></svg></button>
+            <button class="circle dark" id="shortsNext" title="Siguiente Short"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg></button>
+            <button class="circle white" id="shortsOpenWatch" title="Ver completo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          </div>
+        </div>
+      </section>
 
       <section class="watch-view" id="watchView">
         <div>
@@ -261,8 +308,17 @@
               </div>
               <div class="ytp-bottom">
                 <div class="ytp-time-row">
-                  <span id="ytpTime">0:00 / 0:00</span>
-                  <button class="circle sm dark" id="ytpFsBtn" title="Pantalla completa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <span id="ytpTime">0:00 / 0:00</span>
+                    <span class="vol-wrap hide-sm">
+                      <button class="circle sm dark" id="ytpMuteBtn" title="Silenciar (M)" style="width:28px;height:28px;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
+                      <input type="range" id="ytpVol" min="0" max="1" step="0.05" value="1" />
+                    </span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <button class="circle sm dark hide-sm" id="ytpTheaterBtn" title="Modo cine (T)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/></svg></button>
+                    <button class="circle sm dark" id="ytpFsBtn" title="Pantalla completa (F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+                  </div>
                 </div>
                 <input type="range" class="ytp-scrub" id="ytpScrub" min="0" max="100" value="0" />
               </div>
@@ -271,11 +327,11 @@
 
           <h1 class="watch-title" id="wTitle">Cargando...</h1>
           <div class="watch-ch-row">
-            <div class="watch-ch-left">
-              <div class="vid-ava" id="wAva">Y</div>
+            <div class="watch-ch-left" id="wChClick" style="cursor:pointer;" title="Ver canal">
+              <div class="vid-ava" id="wAva" style="overflow:hidden;">Y</div>
               <div style="min-width:0;">
                 <div id="wChannel" style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Canal oficial</div>
-                <div style="font-size:11.5px;color:var(--muted);">Sin anuncios · Parrot YouTube</div>
+                <div id="wSubCount" style="font-size:11.5px;color:var(--muted);">Sin anuncios · Parrot YouTube</div>
               </div>
             </div>
             <button class="pill white" id="wSubBtn">Suscribirse</button>
@@ -283,15 +339,33 @@
 
           <!-- Clean Authentic YouTube Action Pill Strip (Lyrics is a clean button here!) -->
           <div class="action-strip">
-            <button class="pill dark" id="wLikeBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg><span>Me gusta</span></button>
+            <button class="pill dark" id="wLikeBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg><span id="wLikeTxt">Me gusta</span></button>
             <button class="pill dark" id="wShareBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg><span>Compartir</span></button>
             <button class="pill dark" id="wLyricsBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Letra</span></button>
             <button class="pill dark" id="wDlBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span>Descargar</span></button>
             <button class="pill dark" id="wSettingsBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>Calidad / DJ</span></button>
           </div>
+
+          <!-- Reverse-Engineered Expandable Description with Clickable Timestamps -->
+          <div class="desc-box" id="descBox">
+            <div class="desc-meta"><span id="wViews">Cargando vistas...</span><span id="wDate"></span></div>
+            <div class="desc-text" id="wDesc">Cargando descripción del video...</div>
+          </div>
+
+          <!-- Reverse-Engineered Real YouTube Comments -->
+          <div class="comments-wrap" id="commentsSection">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <h3 style="font-size:15px;font-weight:700;">Comentarios</h3>
+              <button class="pill dark" id="toggleCommentsBtn" style="padding:5px 12px;font-size:12px;">Mostrar</button>
+            </div>
+            <div id="commentsList" style="display:none;flex-direction:column;gap:12px;"></div>
+          </div>
         </div>
         <div>
-          <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;">A continuación</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <h3 style="font-size:15px;font-weight:700;">A continuación</h3>
+            <button class="pill dark" id="autoplayBtn" style="padding:4px 11px;font-size:11.5px;">Autoplay: ON</button>
+          </div>
           <div class="upnext-list" id="upNextList"></div>
         </div>
       </section>
@@ -300,8 +374,8 @@
 
   <nav class="mob-nav">
     <button class="mob-btn active" data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Inicio</span></button>
-    <button class="mob-btn" data-tab="music"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Música</span></button>
-    <button class="mob-btn" data-tab="likes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg><span>Me gusta</span></button>
+    <button class="mob-btn" data-tab="shorts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="3" width="10" height="18" rx="3"/><polygon points="10.5 9.5 15 12 10.5 14.5" fill="currentColor" stroke="none"/></svg><span>Shorts</span></button>
+    <button class="mob-btn" data-tab="subs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M7 3h10"/></svg><span>Canales</span></button>
     <button class="mob-btn" id="mobGearBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>Ajustes</span></button>
   </nav>
 
@@ -363,8 +437,8 @@
       'use strict';
       const SKEY = 'parrot_yt_v219';
       const saved = JSON.parse(localStorage.getItem(SKEY) || '{}');
-      const st = { likes: saved.likes || [], history: saved.history || [], queue: [], idx: -1, cur: null, quality: saved.quality || 'flac', dj: !!saved.dj, djCue: saved.djCue ?? 8, streamInfo: null, subbed: false, inFeedSub: false, accountConnected: false, activeQuery: '', pageIdx: 0, loadingMore: false, shownIds: new Set(), allFeedItems: [] };
-      const save = () => localStorage.setItem(SKEY, JSON.stringify({ likes: st.likes.slice(0, 150), history: st.history.slice(0, 50), quality: st.quality, dj: st.dj, djCue: st.djCue }));
+      const st = { likes: saved.likes || [], history: saved.history || [], subs: saved.subs || [], autoplay: saved.autoplay !== false, queue: [], idx: -1, cur: null, quality: saved.quality || 'flac', dj: !!saved.dj, djCue: saved.djCue ?? 8, streamInfo: null, subbed: false, inFeedSub: false, accountConnected: false, activeQuery: '', pageIdx: 0, loadingMore: false, shownIds: new Set(), allFeedItems: [], commentsToken: '', commentsLoaded: false, shorts: [], shortsIdx: 0 };
+      const save = () => localStorage.setItem(SKEY, JSON.stringify({ likes: st.likes.slice(0, 150), history: st.history.slice(0, 50), subs: st.subs.slice(0, 80), autoplay: st.autoplay, quality: st.quality, dj: st.dj, djCue: st.djCue }));
       let tt; const toast = (m) => { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('show'), 2400); };
       const fmt = (s) => { if (!isFinite(s) || s < 0) return '0:00'; const m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' + r : r); };
 
@@ -598,6 +672,64 @@
           r.onclick = () => openWatch(x, st.queue);
           up.appendChild(r);
         });
+
+        // Reverse-engineered /youtubei/v1/next metadata: real views, date, likes, description, channel avatar, subs, context Up-Next & comments token!
+        st.commentsToken = '';
+        st.commentsLoaded = false;
+        document.getElementById('wViews').textContent = item.views_text || 'YouTube';
+        document.getElementById('wDate').textContent = '';
+        document.getElementById('wDesc').textContent = 'Cargando descripción...';
+        document.getElementById('descBox').classList.remove('expanded');
+        document.getElementById('wLikeTxt').textContent = 'Me gusta';
+        document.getElementById('commentsList').innerHTML = '';
+        document.getElementById('commentsList').style.display = 'none';
+        document.getElementById('toggleCommentsBtn').textContent = 'Mostrar';
+        st.subbed = st.subs.includes(item.artist);
+        document.getElementById('wSubBtn').textContent = st.subbed ? 'Suscrito' : 'Suscribirse';
+        document.getElementById('wSubBtn').className = st.subbed ? 'pill dark' : 'pill white';
+
+        fetch(`/api/yt/watch?id=${encodeURIComponent(item.id)}`).then(r => r.json()).then(meta => {
+          if (!st.cur || st.cur.id !== item.id) return;
+          if (meta.title) { document.getElementById('wTitle').textContent = meta.title; st.cur.title = meta.title; }
+          if (meta.channel_name) {
+            document.getElementById('wChannel').textContent = meta.channel_name;
+            st.cur.artist = meta.channel_name;
+            st.subbed = st.subs.includes(meta.channel_name);
+            document.getElementById('wSubBtn').textContent = st.subbed ? 'Suscrito' : 'Suscribirse';
+            document.getElementById('wSubBtn').className = st.subbed ? 'pill dark' : 'pill white';
+          }
+          if (meta.channel_avatar) {
+            document.getElementById('wAva').innerHTML = `<img src="${meta.channel_avatar}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" />`;
+          }
+          if (meta.subscribers) document.getElementById('wSubCount').textContent = meta.subscribers + ' · Sin anuncios';
+          if (meta.views) document.getElementById('wViews').textContent = meta.views;
+          if (meta.date) document.getElementById('wDate').textContent = '· ' + meta.date;
+          if (meta.likes) document.getElementById('wLikeTxt').textContent = meta.likes;
+          if (meta.description) {
+            const esc = meta.description.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            const linked = esc.replace(/\b(\d{1,2}:)?(\d{1,2}):(\d{2})\b/g, (m, h, mn, sc) => {
+              const secs = (h ? parseInt(h,10)*3600 : 0) + parseInt(mn,10)*60 + parseInt(sc,10);
+              return `<span class="desc-ts" data-seek="${secs}">${m}</span>`;
+            });
+            document.getElementById('wDesc').innerHTML = linked;
+          } else {
+            document.getElementById('wDesc').textContent = 'Sin descripción.';
+          }
+          st.commentsToken = meta.comments_token || '';
+          if (Array.isArray(meta.related) && meta.related.length) {
+            const relQueue = [st.cur, ...meta.related.map(x => ({ id: x.id, title: x.title, artist: x.artist, views_text: x.views || '', duration: x.duration || '', thumbnail: x.thumbnail }))];
+            st.queue = relQueue;
+            st.idx = 0;
+            up.innerHTML = '';
+            meta.related.forEach(x => {
+              const obj = { id: x.id, title: x.title, artist: x.artist, views_text: x.views || '', duration: x.duration || '', thumbnail: x.thumbnail };
+              const r = document.createElement('div'); r.className = 'upnext-row';
+              r.innerHTML = `<img class="upnext-thumb" src="${obj.thumbnail}" alt="" /><div class="upnext-meta"><h4>${obj.title}</h4><span>${obj.artist}${obj.views_text ? ' · ' + obj.views_text : ''}${obj.duration ? ' · ' + obj.duration : ''}</span></div>`;
+              r.onclick = () => openWatch(obj, relQueue);
+              up.appendChild(r);
+            });
+          }
+        }).catch(() => {});
       }
 
       function playNext() { if (!st.queue.length) return; st.idx = (st.idx + 1) % st.queue.length; openWatch(st.queue[st.idx], null); }
@@ -614,7 +746,7 @@
       });
       vid.addEventListener('waiting', () => { spinner.classList.add('show'); if (isAdaptive) aud.pause(); });
       vid.addEventListener('pause', () => { if (isAdaptive) aud.pause(); syncNowPlaying(); overlay.classList.remove('hidden'); });
-      vid.addEventListener('ended', () => { aud.pause(); playNext(); });
+      vid.addEventListener('ended', () => { aud.pause(); if (st.autoplay) playNext(); });
       vid.addEventListener('error', () => {
         if (!fallbackTried && st.cur) {
           fallbackTried = true;
@@ -644,6 +776,8 @@
 
       function minimizeToFeed() {
         document.getElementById('watchView').classList.remove('open');
+        document.getElementById('shortsView').classList.remove('open');
+        try { document.getElementById('shortsVideo').pause(); } catch (_) {}
         document.getElementById('feedSection').style.display = 'block';
         if (st.cur) document.getElementById('miniBar').classList.add('show');
       }
@@ -745,18 +879,177 @@
       document.getElementById('miniNext').onclick = playNext;
       document.getElementById('miniPrev').onclick = playPrev;
 
-      document.getElementById('searchForm').onsubmit = (e) => { e.preventDefault(); const q = document.getElementById('searchInput').value.trim(); if (q) loadQuery(q, true); };
+      document.getElementById('searchForm').onsubmit = (e) => { e.preventDefault(); document.getElementById('suggestBox').classList.remove('open'); const q = document.getElementById('searchInput').value.trim(); if (q) loadQuery(q, true); };
       document.getElementById('ytBrandHome').onclick = () => loadQuery(chips[0][1], false);
+      document.getElementById('classicWebBtn').onclick = () => {
+        const u = st.cur ? `https://www.youtube.com/watch?v=${encodeURIComponent(st.cur.id)}&classic=1` : (st.activeQuery ? `https://www.youtube.com/results?search_query=${encodeURIComponent(st.activeQuery)}&classic=1` : 'https://www.youtube.com/?classic=1');
+        location.href = u;
+      };
+
+      // Live YouTube Autocomplete Suggestions (/api/yt/suggest)
+      const sInput = document.getElementById('searchInput');
+      const sBox = document.getElementById('suggestBox');
+      let sTimer = null, sIdx = -1, sItems = [];
+      sInput.addEventListener('input', () => {
+        clearTimeout(sTimer);
+        const q = sInput.value.trim();
+        if (!q) { sBox.classList.remove('open'); return; }
+        sTimer = setTimeout(async () => {
+          try {
+            const r = await fetch(`/api/yt/suggest?q=${encodeURIComponent(q)}`);
+            const d = await r.json();
+            sItems = d.suggestions || [];
+            sIdx = -1;
+            if (!sItems.length) { sBox.classList.remove('open'); return; }
+            sBox.innerHTML = '';
+            sItems.forEach((txt, i) => {
+              const row = document.createElement('div');
+              row.className = 'yt-suggest-item';
+              row.textContent = txt;
+              row.onmousedown = (ev) => { ev.preventDefault(); sInput.value = txt; sBox.classList.remove('open'); loadQuery(txt, true); };
+              sBox.appendChild(row);
+            });
+            sBox.classList.add('open');
+          } catch (_) {}
+        }, 180);
+      });
+      sInput.addEventListener('keydown', (e) => {
+        if (!sBox.classList.contains('open') || !sItems.length) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); sIdx = (sIdx + 1) % sItems.length; }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); sIdx = (sIdx - 1 + sItems.length) % sItems.length; }
+        else if (e.key === 'Escape') { sBox.classList.remove('open'); return; }
+        else if (e.key === 'Enter' && sIdx >= 0) { e.preventDefault(); sInput.value = sItems[sIdx]; sBox.classList.remove('open'); loadQuery(sItems[sIdx], true); return; }
+        else return;
+        Array.from(sBox.children).forEach((el, i) => el.classList.toggle('sel', i === sIdx));
+        if (sIdx >= 0) sInput.value = sItems[sIdx];
+      });
+      sInput.addEventListener('blur', () => setTimeout(() => sBox.classList.remove('open'), 150));
+
+      // Vertical Shorts Player (/api/yt/shorts)
+      const sVid = document.getElementById('shortsVideo');
+      async function playShortAt(index) {
+        if (!st.shorts.length) return;
+        st.shortsIdx = (index + st.shorts.length) % st.shorts.length;
+        const sh = st.shorts[st.shortsIdx];
+        document.getElementById('shortsTitle').textContent = sh.title || 'YouTube Short';
+        document.getElementById('shortsCh').textContent = sh.artist || '';
+        sVid.src = `/api/proxy?id=${encodeURIComponent(sh.id)}&kind=video`;
+        sVid.load();
+        sVid.play().catch(() => {});
+      }
+      async function openShortsView(initialId) {
+        pauseBoth();
+        document.getElementById('feedSection').style.display = 'none';
+        document.getElementById('watchView').classList.remove('open');
+        document.getElementById('shortsView').classList.add('open');
+        if (!st.shorts.length) {
+          try {
+            const r = await fetch('/api/yt/shorts');
+            const d = await r.json();
+            st.shorts = d.shorts || [];
+          } catch (_) {}
+        }
+        if (initialId) {
+          st.shorts = [{ id: initialId, title: 'YouTube Short', artist: 'YouTube' }, ...st.shorts.filter(x => x.id !== initialId)];
+        }
+        playShortAt(0);
+      }
+      document.getElementById('shortsPrev').onclick = () => playShortAt(st.shortsIdx - 1);
+      document.getElementById('shortsNext').onclick = () => playShortAt(st.shortsIdx + 1);
+      document.getElementById('shortsOpenWatch').onclick = () => {
+        const sh = st.shorts[st.shortsIdx];
+        if (sh) { sVid.pause(); document.getElementById('shortsView').classList.remove('open'); openWatch(sh, st.shorts); }
+      };
+
+      // Description expand + clickable chapter timestamps + Comments loader + Theater + Volume + Autoplay + Keyboard Shortcuts
+      document.getElementById('descBox').addEventListener('click', (e) => {
+        const ts = e.target.closest('.desc-ts');
+        if (ts) {
+          const sec = parseInt(ts.getAttribute('data-seek'), 10);
+          if (isFinite(sec)) { setMediaTime(sec); playBoth(); toast('Saltado a ' + ts.textContent); }
+          return;
+        }
+        document.getElementById('descBox').classList.toggle('expanded');
+      });
+      document.getElementById('toggleCommentsBtn').onclick = async () => {
+        const list = document.getElementById('commentsList');
+        const btn = document.getElementById('toggleCommentsBtn');
+        const showing = list.style.display === 'flex';
+        if (showing) { list.style.display = 'none'; btn.textContent = 'Mostrar'; return; }
+        list.style.display = 'flex';
+        btn.textContent = 'Ocultar';
+        if (!st.commentsLoaded) {
+          list.innerHTML = '<div style="color:var(--muted);font-size:13px;">Cargando comentarios...</div>';
+          try {
+            const r = await fetch(`/api/yt/comments?token=${encodeURIComponent(st.commentsToken || '')}`);
+            const d = await r.json();
+            const arr = d.comments || [];
+            st.commentsLoaded = true;
+            if (!arr.length) { list.innerHTML = '<div style="color:var(--muted);font-size:13px;">Sin comentarios disponibles.</div>'; return; }
+            list.innerHTML = '';
+            arr.forEach(cm => {
+              const row = document.createElement('div'); row.className = 'comment-row';
+              row.innerHTML = `<img class="comment-ava" src="${cm.avatar || ''}" alt="" onerror="this.style.display='none'" /><div style="min-width:0;flex:1;"><div class="comment-head">${cm.author || 'Usuario'}<span>${cm.time || ''}</span></div><div class="comment-body"></div><div style="font-size:11px;color:var(--muted);margin-top:4px;">${cm.likes ? cm.likes + ' Me gusta' : ''}</div></div>`;
+              row.querySelector('.comment-body').textContent = cm.text || '';
+              list.appendChild(row);
+            });
+          } catch (_) { list.innerHTML = '<div style="color:var(--muted);font-size:13px;">No se pudieron cargar los comentarios.</div>'; }
+        }
+      };
+      document.getElementById('wChClick').onclick = () => { if (st.cur && st.cur.artist) loadQuery(st.cur.artist, true); };
+      document.getElementById('ytpTheaterBtn').onclick = () => document.getElementById('watchView').classList.toggle('theater');
+      const volSlider = document.getElementById('ytpVol');
+      if (volSlider) volSlider.oninput = (e) => { const v = parseFloat(e.target.value); vid.volume = v; aud.volume = v; };
+      const muteBtn = document.getElementById('ytpMuteBtn');
+      if (muteBtn) muteBtn.onclick = () => { const m = !(isAdaptive ? aud.muted : vid.muted); if (isAdaptive) aud.muted = m; else vid.muted = m; toast(m ? 'Silenciado' : 'Con sonido'); };
+      const apBtn = document.getElementById('autoplayBtn');
+      apBtn.textContent = 'Autoplay: ' + (st.autoplay ? 'ON' : 'OFF');
+      apBtn.onclick = () => { st.autoplay = !st.autoplay; save(); apBtn.textContent = 'Autoplay: ' + (st.autoplay ? 'ON' : 'OFF'); };
+
+      document.addEventListener('keydown', (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (document.getElementById('shortsView').classList.contains('open')) {
+          if (e.key === 'ArrowDown') { e.preventDefault(); playShortAt(st.shortsIdx + 1); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); playShortAt(st.shortsIdx - 1); }
+          else if (e.key === ' ') { e.preventDefault(); if (sVid.paused) sVid.play(); else sVid.pause(); }
+          return;
+        }
+        if (!document.getElementById('watchView').classList.contains('open')) return;
+        const k = e.key.toLowerCase();
+        if (k === ' ' || k === 'k') { e.preventDefault(); window.parrotMusicAction('toggle'); }
+        else if (k === 'j' || e.key === 'ArrowLeft') { e.preventDefault(); setMediaTime(Math.max(0, (vid.currentTime || 0) - 10)); }
+        else if (k === 'l' || e.key === 'ArrowRight') { e.preventDefault(); setMediaTime(Math.min(vid.duration || 9999, (vid.currentTime || 0) + 10)); }
+        else if (k === 't') { document.getElementById('watchView').classList.toggle('theater'); }
+        else if (k === 'f') { document.getElementById('ytpFsBtn').click(); }
+        else if (k === 'm' && muteBtn) { muteBtn.click(); }
+      });
+
       document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
         document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('active', x.dataset.tab === b.dataset.tab));
         if (b.dataset.tab === 'home') loadQuery(chips[0][1], false);
+        else if (b.dataset.tab === 'shorts') openShortsView('');
+        else if (b.dataset.tab === 'subs') {
+          if (!st.subs.length) { minimizeToFeed(); document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Aún no te has suscrito a ningún canal. Dale a Suscribirse en cualquier video.</p>'; }
+          else loadQuery(st.subs.slice(0, 4).join(' '), true);
+        }
         else if (b.dataset.tab === 'music') loadQuery('official music video 2025', true);
         else if (b.dataset.tab === 'likes') { st.inFeedSub = true; minimizeToFeed(); renderGrid(st.likes); }
         else if (b.dataset.tab === 'history') { st.inFeedSub = true; minimizeToFeed(); renderGrid(st.history); }
       });
 
       // Action Pills & Sheets
-      document.getElementById('wSubBtn').onclick = (e) => { const b = e.currentTarget; st.subbed = !st.subbed; b.textContent = st.subbed ? 'Suscrito' : 'Suscribirse'; b.className = (st.subbed ? 'pill dark' : 'pill white') + ' sub-anim'; setTimeout(() => b.classList.remove('sub-anim'), 320); };
+      document.getElementById('wSubBtn').onclick = (e) => {
+        const b = e.currentTarget;
+        const ch = (st.cur && st.cur.artist) || '';
+        st.subbed = !st.subbed;
+        if (ch) {
+          st.subs = st.subbed ? [ch, ...st.subs.filter(x => x !== ch)] : st.subs.filter(x => x !== ch);
+          save();
+        }
+        b.textContent = st.subbed ? 'Suscrito' : 'Suscribirse';
+        b.className = (st.subbed ? 'pill dark' : 'pill white') + ' sub-anim';
+        setTimeout(() => b.classList.remove('sub-anim'), 320);
+      };
       document.getElementById('wLikeBtn').onclick = (e) => { if (!st.cur) return; const b = e.currentTarget; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); b.classList.remove('like-anim'); void b.offsetWidth; b.classList.add('like-anim'); b.style.color = ex ? '#fff' : '#ff4d4d'; toast(ex ? 'Quitado de Me gusta' : 'Guardado en Me gusta'); };
       document.getElementById('wShareBtn').onclick = () => { if (!st.cur) return; navigator.clipboard && navigator.clipboard.writeText(`https://www.youtube.com/watch?v=${st.cur.id}`); toast('Enlace copiado'); };
       document.getElementById('wLyricsBtn').onclick = () => {
@@ -805,7 +1098,25 @@
         toast('Inicia sesión y Parrot vinculará tu cuenta automáticamente');
       };
       checkAccount(); setInterval(checkAccount, 4000);
-      loadQuery(chips[0][1], false);
+
+      // Deep-link URL boot (supports intercepted youtube.com/watch?v=, /shorts/, /results?search_query=, /@channel!)
+      const urlP = new URLSearchParams(location.search);
+      const initV = urlP.get('v') || '';
+      const initQ = urlP.get('q') || '';
+      const initCh = urlP.get('ch') || '';
+      const initShorts = urlP.get('shorts') === '1';
+      if (initShorts) {
+        openShortsView(initV);
+      } else if (initV) {
+        openWatch({ id: initV, title: 'Cargando video...', artist: 'YouTube', duration: '', thumbnail: `https://i.ytimg.com/vi/${initV}/hqdefault.jpg` }, []);
+      } else if (initQ) {
+        document.getElementById('searchInput').value = initQ;
+        loadQuery(initQ, true);
+      } else if (initCh) {
+        loadQuery(initCh, true);
+      } else {
+        loadQuery(chips[0][1], false);
+      }
     })();
   </script>
 </body>
