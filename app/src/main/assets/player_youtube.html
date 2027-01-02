@@ -1085,6 +1085,14 @@
         });
       }
 
+      function buildTasteSeed() {
+        const pool = [...st.likes.slice(0, 6), ...st.history.slice(0, 8)];
+        const artists = [...new Set(pool.map(x => (x.artist || '').trim()).filter(a => a && a !== 'YouTube'))].slice(0, 4);
+        if (artists.length) return artists.join(' ');
+        const titles = pool.map(x => (x.title || '').split(/[-|(\[]/)[0].trim()).filter(Boolean).slice(0, 3);
+        return titles.join(' ');
+      }
+
       async function loadBrowse(browseId, showChips) {
         startTopLoad();
         st.activeBrowseId = browseId; st.activeQuery = ''; st.browseCont = ''; st.inFeedSub = browseId !== 'FEwhat_to_watch';
@@ -1094,13 +1102,45 @@
         document.getElementById('sectionBar').style.display = 'none';
         renderSkeletonGrid(8);
         try {
-          const r = await fetch(`/api/yt/browse?id=${encodeURIComponent(browseId)}`);
+          const seed = browseId === 'FEwhat_to_watch' ? buildTasteSeed() : '';
+          const r = await fetch(`/api/yt/browse?id=${encodeURIComponent(browseId)}${seed ? '&seed=' + encodeURIComponent(seed) : ''}`);
           const d = await r.json();
           st.browseCont = d.continuation || '';
           appendGridItems(d.tracks || [], true);
           document.getElementById('infiniteSentinel').textContent = 'Desliza para cargar más videos';
         } catch (_) {
           document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Error de conexión.</p>';
+        }
+        finishTopLoad();
+      }
+
+      async function loadAccountSection(browseId, title, localItems, clearFn) {
+        startTopLoad();
+        st.inFeedSub = true; st.activeBrowseId = browseId; st.activeQuery = ''; st.browseCont = '';
+        minimizeToFeed();
+        document.getElementById('chBannerWrap').classList.remove('open');
+        document.getElementById('ytChips').style.display = 'none';
+        const sb = document.getElementById('sectionBar');
+        sb.style.display = 'flex';
+        document.getElementById('sectionTitle').textContent = title;
+        const ab = document.getElementById('sectionActionBtn');
+        if (clearFn) { ab.style.display = 'inline-flex'; ab.textContent = 'Limpiar local'; ab.onclick = clearFn; }
+        else ab.style.display = 'none';
+        renderSkeletonGrid(6);
+        try {
+          const r = await fetch(`/api/yt/browse?id=${encodeURIComponent(browseId)}`);
+          const d = await r.json();
+          st.browseCont = d.continuation || '';
+          const remote = d.tracks || [];
+          const merged = [...remote, ...localItems];
+          appendGridItems(merged, true);
+          if (!merged.length) {
+            document.getElementById('vidGrid').innerHTML = d.authenticated
+              ? '<p style="color:var(--muted);">No hay videos en esta sección de tu cuenta.</p>'
+              : '<p style="color:var(--muted);">Inicia sesión en Google en Parrot para sincronizar tu cuenta aquí automáticamente.</p>';
+          }
+        } catch (_) {
+          appendGridItems(localItems, true);
         }
         finishTopLoad();
       }
@@ -1188,14 +1228,16 @@
         if (t === 'home') loadBrowse('FEwhat_to_watch', true);
         else if (t === 'shorts') openShortsView('');
         else if (t === 'subs') {
-          if (!st.subs.length) showLocalSection('Suscripciones', [], null);
-          else loadQuery(st.subs.slice(0, 4).join(' '), true);
-        } else if (t === 'history') showLocalSection('Historial de reproducción', st.history, () => { st.history = []; save(); showLocalSection('Historial de reproducción', [], null); });
-        else if (t === 'watchlater') showLocalSection('Ver más tarde', st.watchLater, null);
-        else if (t === 'likes') showLocalSection('Videos que me gustan', st.likes, null);
-        else if (t === 'playlists') {
+          loadAccountSection('FEsubscriptions', 'Suscripciones', [], null);
+        } else if (t === 'history') {
+          loadAccountSection('FEhistory', 'Historial de tu cuenta', st.history, () => { st.history = []; save(); loadAccountSection('FEhistory', 'Historial de tu cuenta', [], null); });
+        } else if (t === 'watchlater') {
+          loadAccountSection('VLWL', 'Ver más tarde', st.watchLater, null);
+        } else if (t === 'likes') {
+          loadAccountSection('VLLL', 'Videos que me gustan', st.likes, null);
+        } else if (t === 'playlists') {
           const allPl = Object.values(st.playlists).flat();
-          showLocalSection('Tus playlists (' + Object.keys(st.playlists).join(', ') + ')', allPl, null);
+          loadAccountSection('FEplaylist_aggregation', 'Tus playlists', allPl, null);
         }
       });
 
@@ -1585,9 +1627,13 @@
       }
       document.getElementById('accountBtn').onclick = async () => {
         await checkAccount();
-        if (st.accountConnected) { toast('Cuenta de YouTube vinculada y sincronizada'); return; }
+        if (st.accountConnected) {
+          toast('Cuenta vinculada · Sincronizando tu inicio, historial y Me gusta...');
+          loadBrowse('FEwhat_to_watch', true);
+          return;
+        }
         window.open('https://accounts.google.com/ServiceLogin?service=youtube', '_blank');
-        toast('Inicia sesión y Parrot vinculará tu cuenta automáticamente');
+        toast('Inicia sesión en Google y Parrot extraerá tu sesión automáticamente');
       };
       checkAccount(); setInterval(checkAccount, 4000);
 

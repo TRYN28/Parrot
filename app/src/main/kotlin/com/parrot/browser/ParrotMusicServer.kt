@@ -726,7 +726,11 @@ object ParrotMusicServer {
                         sendHttp(out, "200 OK", "application/json", "{\"ok\":true}".toByteArray())
                     }
                     "/api/yt/browse" -> {
-                        val res = fetchYtBrowse(params["id"]?.takeIf { it.isNotBlank() } ?: "FEwhat_to_watch", params["cont"].orEmpty())
+                        val res = fetchYtBrowse(
+                            params["id"]?.takeIf { it.isNotBlank() } ?: "FEwhat_to_watch",
+                            params["cont"].orEmpty(),
+                            params["seed"].orEmpty()
+                        )
                         sendHttp(out, "200 OK", "application/json; charset=utf-8", res.toString().toByteArray())
                     }
                     "/api/yt/captions" -> {
@@ -1029,7 +1033,25 @@ object ParrotMusicServer {
         if (out.length() >= 36 || node == null) return
         when (node) {
             is JSONObject -> {
-                for (key in listOf("videoRenderer", "gridVideoRenderer", "compactVideoRenderer")) {
+                val lv = node.optJSONObject("lockupViewModel")
+                if (lv != null) {
+                    val id = lv.optString("contentId", "")
+                    if (id.length == 11 && seen.add(id)) {
+                        val meta = lv.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                        val title = ytText(meta?.optJSONObject("title"))
+                        val rows = meta?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")?.optJSONArray("metadataRows")
+                        val artist = rows?.optJSONObject(0)?.optJSONArray("metadataParts")?.optJSONObject(0)?.optJSONObject("text")?.optString("content", "YouTube").orEmpty().ifEmpty { "YouTube" }
+                        val views = rows?.optJSONObject(1)?.optJSONArray("metadataParts")?.optJSONObject(0)?.optJSONObject("text")?.optString("content", "").orEmpty()
+                        if (title.isNotEmpty()) {
+                            out.put(JSONObject().apply {
+                                put("id", id); put("title", title); put("artist", artist); put("channel_id", "")
+                                put("avatar", ""); put("views_text", views); put("published", ""); put("duration", "HD")
+                                put("thumbnail", "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+                            })
+                        }
+                    }
+                }
+                for (key in listOf("videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "playlistVideoRenderer")) {
                     val vr = node.optJSONObject(key) ?: continue
                     val id = vr.optString("videoId", "")
                     if (id.isNotEmpty() && seen.add(id)) {
@@ -1069,11 +1091,37 @@ object ParrotMusicServer {
         }
     }
 
-    private fun fetchYtBrowse(browseId: String, cont: String): JSONObject {
+    private fun extractSapisid(cookieHeader: String): String? {
+        for (part in cookieHeader.split(';')) {
+            val eq = part.indexOf('=')
+            if (eq > 0) {
+                val k = part.substring(0, eq).trim()
+                if (k == "SAPISID" || k == "__Secure-3PAPISID" || k == "__Secure-1PAPISID") {
+                    val v = part.substring(eq + 1).trim()
+                    if (v.isNotEmpty()) return v
+                }
+            }
+        }
+        return null
+    }
+
+    private fun buildSapisidHash(cookieHeader: String): String? {
+        val sapisid = extractSapisid(cookieHeader) ?: return null
+        val ts = System.currentTimeMillis() / 1000L
+        val raw = "$ts $sapisid https://www.youtube.com"
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(raw.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return "SAPISIDHASH ${ts}_$hex"
+    }
+
+    private fun fetchYtBrowse(browseId: String, cont: String, seed: String = ""): JSONObject {
         val items = JSONArray()
         val seen = HashSet<String>()
         var nextCont = ""
         var chMeta: JSONObject? = null
+        val cookieHdr = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+        val authHdr = buildSapisidHash(cookieHdr)
+        val isAuth = authHdr != null
         runCatching {
             val payload = JSONObject().apply {
                 put("context", JSONObject().put("client", JSONObject().apply {
@@ -1085,7 +1133,13 @@ object ParrotMusicServer {
                 requestMethod = "POST"; doOutput = true; connectTimeout = 7000; readTimeout = 7000
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Origin", "https://www.youtube.com")
+                setRequestProperty("X-Origin", "https://www.youtube.com")
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+                if (authHdr != null) {
+                    setRequestProperty("Cookie", cookieHdr)
+                    setRequestProperty("Authorization", authHdr)
+                    setRequestProperty("X-Goog-AuthUser", "0")
+                }
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray()) }
             val data = JSONObject(conn.inputStream.bufferedReader().readText())
@@ -1109,17 +1163,23 @@ object ParrotMusicServer {
             }
         }
         if (items.length() == 0 && cont.isBlank()) {
-            val fq = when (browseId) {
+            val seedClean = seed.trim()
+            val fq = if (browseId == "FEwhat_to_watch" && seedClean.isNotEmpty()) {
+                seedClean
+            } else when (browseId) {
                 "FEtrending" -> "tendencias videos virales 2025"
                 "UC-9-kyTW8ZkZNDHQJ6FgpwQ" -> "official music video top hits 2025"
                 "UCOpNcN46UbXVtpKMrmU4Abg" -> "gaming minecraft valorant gta 2025"
                 "UCYfdidRxbB8Qhf0Nx7ioOYw" -> "noticias mundo tecnologia hoy"
                 "UCEgdi0XIXXZ-qJOFPf4JSKw" -> "deportes futbol mejores jugadas 2025"
+                "FEsubscriptions", "FEhistory", "VLLL", "VLWL", "FEplaylist_aggregation" -> ""
                 else -> "MrBeast Luisito Comunica Ibai musica tecnologia viral"
             }
-            searchOfficialTracks(fq, "youtube").forEach { items.put(it.toJson("youtube")) }
+            if (fq.isNotEmpty()) {
+                searchOfficialTracks(fq, "youtube").forEach { items.put(it.toJson("youtube")) }
+            }
         }
-        return JSONObject().put("tracks", items).put("continuation", nextCont).put("channel", chMeta ?: JSONObject.NULL)
+        return JSONObject().put("tracks", items).put("continuation", nextCont).put("channel", chMeta ?: JSONObject.NULL).put("authenticated", isAuth)
     }
 
     private fun fetchYtCaptions(videoId: String, prefLang: String): JSONObject {
