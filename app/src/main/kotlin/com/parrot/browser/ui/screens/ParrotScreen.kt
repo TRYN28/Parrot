@@ -15,6 +15,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -3356,29 +3357,52 @@ private fun TabsOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val tabLoadingSpin = if (tab.isLoading) {
+                            val inf = rememberInfiniteTransition(label = "tabCardSpin_${tab.id}")
+                            inf.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 360f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 820, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart
+                                ),
+                                label = "tabSpinAngle"
+                            ).value
+                        } else 0f
                         Box(
                             modifier = Modifier
-                                .size(20.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     if (isCurrent) colors.primary.copy(alpha = 0.16f)
                                     else colors.surface
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
+                            if (tab.isLoading) {
+                                Canvas(modifier = Modifier.fillMaxSize().padding(1.dp)) {
+                                    drawArc(
+                                        color = colors.primary,
+                                        startAngle = tabLoadingSpin,
+                                        sweepAngle = 225f,
+                                        useCenter = false,
+                                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+                            }
                             if (tab.isIncognito) {
                                 Icon(
                                     imageVector = VectorIcons.LockShield,
                                     contentDescription = null,
                                     tint = if (isCurrent) colors.primary else colors.textSecondary,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(if (tab.isLoading) 10.dp else 12.dp)
                                 )
                             } else {
                                 Image(
                                     painter = painterResource(R.drawable.ic_launcher_parrot),
                                     contentDescription = null,
                                     modifier = Modifier
-                                        .size(14.dp)
+                                        .size(if (tab.isLoading) 12.dp else 14.dp)
                                         .clip(RoundedCornerShape(4.dp))
                                 )
                             }
