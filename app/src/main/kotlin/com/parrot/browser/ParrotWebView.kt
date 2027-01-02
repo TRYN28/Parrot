@@ -371,20 +371,35 @@ fun createConfiguredWebView(
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                // Handle OAuth popups (Google / Microsoft Sign-In) cleanly
+                // Handle OAuth popups & multi-account target="_blank" links (e.g. Google Drive /u/1) cleanly
                 val result = view?.hitTestResult
                 val targetUrl = result?.extra
-                if (!targetUrl.isNullOrBlank()) {
-                    viewModel.newTab(targetUrl)
+                if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                    viewModel.newTab(targetUrl, isIncognito = tab.isIncognito)
                     return true
                 }
-                val tempWebView = WebView(context)
+                val handled = java.util.concurrent.atomic.AtomicBoolean(false)
+                val tempWebView = WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = !tab.isIncognito
+                }
                 tempWebView.webViewClient = object : WebViewClient() {
+                    private fun forwardToNewTab(u: String): Boolean {
+                        if (u.isBlank() || u == "about:blank") return false
+                        if (handled.compareAndSet(false, true)) {
+                            viewModel.newTab(u, isIncognito = tab.isIncognito)
+                            tempWebView.post { runCatching { tempWebView.stopLoading(); tempWebView.destroy() } }
+                        }
+                        return true
+                    }
+
                     override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
                         val u = req?.url?.toString() ?: return false
-                        viewModel.newTab(u)
-                        tempWebView.destroy()
-                        return true
+                        return forwardToNewTab(u)
+                    }
+
+                    override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                        if (url != null) forwardToNewTab(url)
                     }
                 }
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false

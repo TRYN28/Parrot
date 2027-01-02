@@ -65,6 +65,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -7567,8 +7568,18 @@ private fun SariAiOverlay(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf("femenina" to "Fem", "masculina" to "Masc", "neutral" to "Neut").forEach { (k, lbl) ->
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            listOf(
+                                "femenina" to "Dalia",
+                                "salome" to "Salomé",
+                                "camila" to "Camila",
+                                "masculina" to "Jorge",
+                                "alvaro" to "Álvaro",
+                                "neutral" to "Paloma"
+                            ).forEach { (k, lbl) ->
                                 val sel = state.sariPersona == k
                                 Box(
                                     modifier = Modifier
@@ -8338,9 +8349,19 @@ private fun SariAiOverlay(
                                 }
                             }
                         }
-                        Text("Voz de Sari:", color = txtSub, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("femenina" to "Femenina", "masculina" to "Masculina", "neutral" to "Neutral").forEach { (k, lbl) ->
+                        Text("Voz natural de Sari:", color = txtSub, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "femenina" to "Dalia",
+                                "salome" to "Salomé",
+                                "camila" to "Camila",
+                                "masculina" to "Jorge",
+                                "alvaro" to "Álvaro",
+                                "neutral" to "Paloma"
+                            ).forEach { (k, lbl) ->
                                 val sel = state.sariPersona == k
                                 Box(
                                     modifier = Modifier

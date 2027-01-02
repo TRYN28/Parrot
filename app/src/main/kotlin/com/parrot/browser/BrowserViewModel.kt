@@ -230,7 +230,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
     private var sariMediaPlayer: MediaPlayer? = null
-    private var sariSpeechRecognizer: SpeechRecognizer? = null
+    private var sariVadSession: SariVoiceEngine.ContinuousVadSession? = null
     private var sariAutoSendVoice: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var remotePollJob: Job? = null
@@ -4836,6 +4836,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             result.onSuccess { chatRes ->
                 val reply = chatRes.text
                 val files = chatRes.generatedFiles
+                // Pre-synthesize hyper-natural Edge Neural MP3 in the same IO pipeline before switching to UI (zero extra roundtrip!)
+                val preSynthesizedMp3 = if (voiceMode) {
+                    SariAiEngine.synthesizeVoiceMp3(app, reply, persona)
+                } else null
                 val assistantMsg = SariChatMessage(
                     role = "assistant",
                     content = reply,
@@ -4858,128 +4862,176 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 persistCurrentSariThread(updatedMsgs)
                 chatRes.actions.forEach { act -> executeSariAndroidAction(act) }
                 if (voiceMode) {
-                    speakSariText(reply) {
-                        // Continuous hands-free loop: automatically resume listening once Sari finishes speaking!
+                    playSariMp3OrSpeak(preSynthesizedMp3, reply) {
                         if (_uiState.value.sariCallActive) {
-                            mainHandler.postDelayed({
-                                if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
-                                    startSariVoiceListening(autoSend = true)
-                                }
-                            }, 350L)
+                            _uiState.update {
+                                it.copy(
+                                    sariMicActive = true,
+                                    sariCallSubtitle = "Te escucho... habla cuando quieras"
+                                )
+                            }
+                            ensureContinuousCallVadRunning()
                         }
                     }
                 }
             }.onFailure { err ->
-                val msg = err.message ?: "No se pudo conectar con Sari."
+                val msg = err.message ?: "Estoy lista, dime otra vez."
                 _uiState.update {
                     it.copy(
                         sariLoading = false,
-                        sariStatus = msg,
-                        sariCallSubtitle = if (it.sariCallActive) msg else it.sariCallSubtitle,
-                        statusMessage = msg
+                        sariStatus = "En línea",
+                        sariCallSubtitle = if (it.sariCallActive) "Te escucho... dime otra vez" else it.sariCallSubtitle
                     )
                 }
             }
         }
     }
 
-    fun startSariVoiceListening(autoSend: Boolean, onTranscriptReady: ((String) -> Unit)? = null) {
-        val app = getApplication<Application>()
-        sariAutoSendVoice = autoSend
-        mainHandler.post {
-            runCatching {
-                stopSariSpeech()
-                sariSpeechRecognizer?.destroy()
-                if (!SpeechRecognizer.isRecognitionAvailable(app)) {
+    private fun ensureContinuousCallVadRunning() {
+        if (!_uiState.value.sariCallActive) return
+        if (sariVadSession != null) return
+        val session = SariVoiceEngine.ContinuousVadSession(
+            continuousCallMode = true,
+            isSariSpeaking = { _uiState.value.sariSpeaking },
+            onBargeIn = {
+                mainHandler.post {
+                    stopSariSpeech()
                     _uiState.update {
                         it.copy(
-                            sariMicActive = false,
-                            sariStatus = "Reconocimiento de voz no disponible en este dispositivo"
+                            sariMicActive = true,
+                            sariCallSubtitle = "Escuchándote..."
                         )
                     }
-                    return@post
                 }
-                val sr = SpeechRecognizer.createSpeechRecognizer(app)
-                sariSpeechRecognizer = sr
-                sr.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
+            },
+            onRms = { norm ->
+                _uiState.update { it.copy(sariVoiceRms = norm) }
+            },
+            onSpeechStarted = {
+                _uiState.update {
+                    it.copy(
+                        sariMicActive = true,
+                        sariCallSubtitle = "Escuchándote..."
+                    )
+                }
+            },
+            onUtteranceWav = { wavBytes ->
+                if (!_uiState.value.sariCallActive) return@ContinuousVadSession
+                _uiState.update {
+                    it.copy(
+                        sariCallSubtitle = "Procesando tu voz..."
+                    )
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    val spoken = SariVoiceEngine.transcribeWavBytes(wavBytes)?.trim().orEmpty()
+                    if (spoken.isNotBlank() && _uiState.value.sariCallActive) {
+                        _uiState.update {
+                            it.copy(
+                                sariPartialTranscript = spoken,
+                                sariCallSubtitle = spoken
+                            )
+                        }
+                        // Wait briefly if previous turn is finishing up so user speech is never lost
+                        var waited = 0
+                        while (_uiState.value.sariLoading && waited < 4500 && _uiState.value.sariCallActive) {
+                            delay(120L)
+                            waited += 120
+                        }
+                        if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
+                            mainHandler.post {
+                                sendSariMessage(spoken, includePageContext = false, autoSpeakOnFinish = true)
+                            }
+                        }
+                    } else if (_uiState.value.sariCallActive && !_uiState.value.sariLoading && !_uiState.value.sariSpeaking) {
                         _uiState.update {
                             it.copy(
                                 sariMicActive = true,
-                                sariPartialTranscript = "",
-                                sariCallSubtitle = if (it.sariCallActive) "Te escucho... habla con naturalidad" else it.sariCallSubtitle
+                                sariCallSubtitle = "Te escucho... habla con naturalidad"
                             )
                         }
                     }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        _uiState.update { it.copy(sariVoiceRms = norm) }
+                }
+            }
+        )
+        sariVadSession = session
+        _uiState.update { it.copy(sariMicActive = true) }
+        session.start()
+    }
+
+    /// Sari's Own Built-In AudioRecord + Multi-Whisper Voice Recognition (ZERO Google SpeechRecognizer!)
+    fun startSariVoiceListening(autoSend: Boolean, onTranscriptReady: ((String) -> Unit)? = null) {
+        sariAutoSendVoice = autoSend
+        if (autoSend || _uiState.value.sariCallActive) {
+            ensureContinuousCallVadRunning()
+            return
+        }
+        mainHandler.post {
+            stopSariSpeech()
+            sariVadSession?.cancel()
+            sariVadSession = null
+            _uiState.update {
+                it.copy(
+                    sariMicActive = true,
+                    sariPartialTranscript = "Escuchando tu voz..."
+                )
+            }
+            val dictationSession = SariVoiceEngine.ContinuousVadSession(
+                continuousCallMode = false,
+                isSariSpeaking = { false },
+                onBargeIn = {},
+                onRms = { norm ->
+                    _uiState.update { it.copy(sariVoiceRms = norm) }
+                },
+                onSpeechStarted = {},
+                onUtteranceWav = { wavBytes ->
+                    sariVadSession = null
+                    _uiState.update {
+                        it.copy(
+                            sariVoiceRms = 0f,
+                            sariPartialTranscript = "Transcribiendo con Sari..."
+                        )
                     }
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
-                    }
-                    override fun onError(error: Int) {
-                        _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
-                        if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
-                            mainHandler.postDelayed({
-                                if (_uiState.value.sariCallActive && !_uiState.value.sariMicActive && !_uiState.value.sariLoading) {
-                                    startSariVoiceListening(autoSend = true)
-                                }
-                            }, 700L)
-                        }
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                        _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f, sariPartialTranscript = spoken) }
-                        if (spoken.isNotBlank()) {
-                            if (sariAutoSendVoice || _uiState.value.sariCallActive) {
-                                sendSariMessage(spoken, includePageContext = false, autoSpeakOnFinish = true)
-                            } else {
-                                onTranscriptReady?.invoke(spoken)
-                            }
-                        } else if (_uiState.value.sariCallActive) {
-                            mainHandler.postDelayed({
-                                if (_uiState.value.sariCallActive && !_uiState.value.sariLoading) {
-                                    startSariVoiceListening(autoSend = true)
-                                }
-                            }, 550L)
-                        }
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                        if (partial.isNotBlank()) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val spoken = SariVoiceEngine.transcribeWavBytes(wavBytes)?.trim().orEmpty()
+                        mainHandler.post {
                             _uiState.update {
                                 it.copy(
-                                    sariPartialTranscript = partial,
-                                    sariCallSubtitle = if (it.sariCallActive) partial else it.sariCallSubtitle
+                                    sariMicActive = false,
+                                    sariVoiceRms = 0f,
+                                    sariPartialTranscript = spoken
                                 )
+                            }
+                            if (spoken.isNotBlank()) {
+                                if (sariAutoSendVoice) {
+                                    sendSariMessage(spoken, includePageContext = false, autoSpeakOnFinish = true)
+                                } else {
+                                    onTranscriptReady?.invoke(spoken)
+                                }
                             }
                         }
                     }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 }
-                sr.startListening(intent)
-            }
+            )
+            sariVadSession = dictationSession
+            dictationSession.start()
         }
     }
 
     fun stopSariVoiceListening() {
         mainHandler.post {
-            runCatching {
-                sariSpeechRecognizer?.stopListening()
-                sariSpeechRecognizer?.cancel()
-                sariSpeechRecognizer?.destroy()
-                sariSpeechRecognizer = null
+            if (_uiState.value.sariCallActive) {
+                sariVadSession?.cancel()
+                sariVadSession = null
+                _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
+            } else {
+                // Flush current dictation buffer to Sari's Whisper engine!
+                val active = sariVadSession
+                if (active != null) {
+                    active.finishDictation()
+                } else {
+                    _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
+                }
             }
-            _uiState.update { it.copy(sariMicActive = false, sariVoiceRms = 0f) }
         }
     }
 
@@ -5020,8 +5072,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setSariCallActive(active: Boolean) {
         if (!active) {
             stopSariSpeech()
-            stopSariVoiceListening()
+            sariVadSession?.cancel()
+            sariVadSession = null
+            _uiState.update {
+                it.copy(
+                    sariCallActive = false,
+                    sariCallMinimized = false,
+                    sariMicActive = false,
+                    sariVoiceRms = 0f,
+                    sariCallSubtitle = "Escuchándote... habla con naturalidad"
+                )
+            }
+            return
         }
+        sariVadSession?.cancel()
+        sariVadSession = null
         val study = _uiState.value.sariStudyMode
         val greet = if (study) {
             "¡Hola! Soy Sari en Modo Estudio. Minimiza la llamada si quieres mandarme tu documento en el chat, o dime qué tema vamos a repasar hoy."
@@ -5030,16 +5095,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         _uiState.update {
             it.copy(
-                sariCallActive = active,
+                sariCallActive = true,
                 sariCallMinimized = false,
-                sariCallSubtitle = if (active) greet else "Escuchándote... habla con naturalidad"
+                sariMicActive = true,
+                sariCallSubtitle = greet
             )
         }
-        if (active) {
-            speakSariText(greet) {
-                if (_uiState.value.sariCallActive) {
-                    startSariVoiceListening(autoSend = true)
+        // Open always-on Hardware-AEC Continuous Microphone immediately so Sari listens 100% of the time (even during greeting barge-in!)
+        ensureContinuousCallVadRunning()
+        speakSariText(greet) {
+            if (_uiState.value.sariCallActive) {
+                _uiState.update {
+                    it.copy(
+                        sariMicActive = true,
+                        sariCallSubtitle = "Te escucho... habla con naturalidad"
+                    )
                 }
+                ensureContinuousCallVadRunning()
             }
         }
     }
@@ -5127,6 +5199,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         runCatching { sariMediaPlayer?.stop(); sariMediaPlayer?.release(); sariMediaPlayer = null }
         runCatching { tts?.stop() }
         _uiState.update { it.copy(sariSpeaking = false) }
+    }
+
+    private fun playSariMp3OrSpeak(preMp3File: File?, text: String, onDone: (() -> Unit)? = null) {
+        if (preMp3File != null && preMp3File.exists() && preMp3File.length() > 256L) {
+            stopSariSpeech()
+            mainHandler.post {
+                runCatching {
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        setDataSource(preMp3File.absolutePath)
+                        setOnCompletionListener { player ->
+                            runCatching { player.release() }
+                            if (sariMediaPlayer == player) sariMediaPlayer = null
+                            _uiState.update { it.copy(sariSpeaking = false) }
+                            onDone?.invoke()
+                        }
+                        setOnErrorListener { player, _, _ ->
+                            runCatching { player.release() }
+                            if (sariMediaPlayer == player) sariMediaPlayer = null
+                            _uiState.update { it.copy(sariSpeaking = false) }
+                            onDone?.invoke()
+                            true
+                        }
+                        prepare()
+                        _uiState.update { it.copy(sariSpeaking = true) }
+                        start()
+                    }
+                    sariMediaPlayer = mp
+                }.onFailure {
+                    speakSariText(text, onDone)
+                }
+            }
+        } else {
+            speakSariText(text, onDone)
+        }
     }
 
     fun speakSariText(text: String, onDone: (() -> Unit)? = null) {

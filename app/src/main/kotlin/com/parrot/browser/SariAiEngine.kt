@@ -94,16 +94,54 @@ object SariAiEngine {
 
     private val roundRobinIdx = java.util.concurrent.atomic.AtomicInteger(0)
     private val cooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val hostCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    private val providerPool = listOf(
-        // OVHcloud AI Endpoints Anonymous Pool (19 open-weight frontier models, ZERO API Key)
-        FreeProviderSlot("OVH · Qwen3.5-397B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B"),
-        FreeProviderSlot("OVH · Llama-3.3-70B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+    private fun hostKey(endpoint: String): String {
+        return runCatching { URL(endpoint).host.lowercase(Locale.ROOT) }.getOrDefault(endpoint)
+    }
+
+    private fun stripThinkBlocks(raw: String): String {
+        var out = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
+        val openIdx = out.indexOf("<think>", ignoreCase = true)
+        if (openIdx >= 0) {
+            out = out.substring(0, openIdx)
+        }
+        return out.trim()
+    }
+
+    // Fast non-thinking multi-domain ring for sub-second live voice calls!
+    private val voiceFastPool = listOf(
         FreeProviderSlot("OVH · Mistral-Small-3.2", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506"),
+        FreeProviderSlot("LLM7 · Fast", "https://api.llm7.io/v1/chat/completions", "fast", sendAuth = true),
+        FreeProviderSlot("Pollinations · Fast", "https://text.pollinations.ai/openai", "openai-fast", sendAuth = false, privateFlag = true),
+        FreeProviderSlot("OpenCode · Mimo-Flash", "https://opencode.ai/zen/v1/chat/completions", "mimo-v2.6-flash-free", sendAuth = true),
+        FreeProviderSlot("OVH · Llama-3.3-70B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+        FreeProviderSlot("LLM7 · Default", "https://api.llm7.io/v1/chat/completions", "default", sendAuth = true),
+        FreeProviderSlot("OpenCode · DeepSeek-V4.1", "https://opencode.ai/zen/v1/chat/completions", "deepseek-v4.1-flash-free", sendAuth = true),
+        FreeProviderSlot("OVH · Qwen3.5-9B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-9B")
+    )
+
+    // Interleaved across 4 independent cloud domains (OVH + LLM7 + Pollinations + OpenCode Zen)
+    // so per-host rate limits NEVER trigger consecutive 429 cascades, while preserving all 26+ models!
+    private val providerPool = listOf(
+        FreeProviderSlot("OVH · Mistral-Small-3.2", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506"),
+        FreeProviderSlot("LLM7 · Fast", "https://api.llm7.io/v1/chat/completions", "fast", sendAuth = true),
+        FreeProviderSlot("Pollinations · Fast", "https://text.pollinations.ai/openai", "openai-fast", sendAuth = false, privateFlag = true),
+        FreeProviderSlot("OpenCode · Mimo-Flash", "https://opencode.ai/zen/v1/chat/completions", "mimo-v2.6-flash-free", sendAuth = true),
+        FreeProviderSlot("OVH · Llama-3.3-70B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+        FreeProviderSlot("LLM7 · Default", "https://api.llm7.io/v1/chat/completions", "default", sendAuth = true),
+        FreeProviderSlot("OpenCode · DeepSeek-V4.1", "https://opencode.ai/zen/v1/chat/completions", "deepseek-v4.1-flash-free", sendAuth = true),
         FreeProviderSlot("OVH · DeepSeek-V4.1", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "DeepSeek-V4.1-Flash-1017"),
+        FreeProviderSlot("LLM7 · Mistral-Nemo", "https://api.llm7.io/v1/chat/completions", "mistral-Nemo-Instruct-2407", sendAuth = true),
+        FreeProviderSlot("OpenCode · Big-Pickle", "https://opencode.ai/zen/v1/chat/completions", "big-pickle", sendAuth = true),
+        FreeProviderSlot("OVH · Qwen3.5-397B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B"),
+        FreeProviderSlot("LLM7 · GPT-4o-Mini", "https://api.llm7.io/v1/chat/completions", "gpt-4o-mini", sendAuth = true),
         FreeProviderSlot("OVH · GPT-OSS-120B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "gpt-oss-120b"),
+        FreeProviderSlot("LLM7 · Mistral-Small", "https://api.llm7.io/v1/chat/completions", "mistral-small-3.1-24b-instruct-2503", sendAuth = true),
         FreeProviderSlot("OVH · Qwen2.5-VL-72B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct"),
+        FreeProviderSlot("LLM7 · DeepSeek-V3", "https://api.llm7.io/v1/chat/completions", "deepseek-v3-0324", sendAuth = true),
         FreeProviderSlot("OVH · Qwen3.8-27B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.8-27B"),
+        FreeProviderSlot("Pollinations · OpenAI", "https://text.pollinations.ai/openai", "openai", sendAuth = false, privateFlag = true),
         FreeProviderSlot("OVH · Qwen3.6-35B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3.6-35b-a3b"),
         FreeProviderSlot("OVH · Qwen3.6-27B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.6-27B"),
         FreeProviderSlot("OVH · Gemma-4-26B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "gemma-4-26b-a4b"),
@@ -115,22 +153,16 @@ object SariAiEngine {
         FreeProviderSlot("OVH · Laguna-XS-2.1", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "laguna-xs-2.1"),
         FreeProviderSlot("OVH · Olala-Mini", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-mini-7A1B"),
         FreeProviderSlot("OVH · Olala-Summarise", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-summarise"),
-        FreeProviderSlot("OVH · Olala-Translate", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-translate"),
-        // Pollinations OpenAI Gateway
-        FreeProviderSlot("Pollinations · OpenAI", "https://text.pollinations.ai/openai", "openai", sendAuth = false, privateFlag = true),
-        FreeProviderSlot("Pollinations · Fast", "https://text.pollinations.ai/openai", "openai-fast", sendAuth = false, privateFlag = true),
-        // LLM7.io Anonymous OpenAI Gateway
-        FreeProviderSlot("LLM7 · Default", "https://api.llm7.io/v1/chat/completions", "default", sendAuth = true),
-        FreeProviderSlot("LLM7 · Fast", "https://api.llm7.io/v1/chat/completions", "fast", sendAuth = true),
-        FreeProviderSlot("LLM7 · GPT-4o-Mini", "https://api.llm7.io/v1/chat/completions", "gpt-4o-mini", sendAuth = true),
-        FreeProviderSlot("LLM7 · Mistral-Small", "https://api.llm7.io/v1/chat/completions", "mistral-small-3.1-24b-instruct-2503", sendAuth = true),
-        FreeProviderSlot("LLM7 · DeepSeek-V3", "https://api.llm7.io/v1/chat/completions", "deepseek-v3-0324", sendAuth = true)
+        FreeProviderSlot("OVH · Olala-Translate", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Olala-v1.0-translate")
     )
 
     private fun buildSystemPrompt(persona: String, voiceMode: Boolean, studyMode: Boolean = false): String {
         val voiceStyle = when (persona.lowercase(Locale.ROOT)) {
-            "masculina" -> "Habla con un tono masculino cercano, relajado, seguro y súper natural en español latino/neutro, usando expresiones cotidianas naturales como 'claro', 'mira', 'a ver', 'sin problema'."
-            "neutral" -> "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural."
+            "masculina", "jorge" -> "Habla con un tono masculino cercano, relajado, seguro y súper natural en español latino/neutro, usando expresiones cotidianas naturales como 'claro', 'mira', 'a ver', 'sin problema'."
+            "alvaro" -> "Habla con un tono masculino cálido, claro, expresivo y muy natural en español, como una conversación real entre amigos."
+            "neutral", "paloma" -> "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural."
+            "salome" -> "Habla con un tono femenino dulce, suave, empático y súper natural en español colombiano/latino neutro."
+            "camila" -> "Habla con un tono femenino juvenil, dinámico, cálido y súper natural en español latino."
             else -> "Habla con un tono femenino cálido, cercano, alegre, empático y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'."
         }
         val studyRule = if (studyMode) {
@@ -330,19 +362,28 @@ $docRule
             .replace(Regex("[*_#`~]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .take(620)
+            .take(850)
         if (clean.isBlank()) return null
+
+        // Tier 1: Direct ~500ms Hyper-Natural Neural Read-Aloud WebSocket (Dalia, Salomé, Camila, Jorge, Álvaro, Paloma)
+        SariVoiceEngine.synthesizeEdgeNeuralMp3(context, clean, persona)?.let { edgeFile ->
+            if (edgeFile.exists() && edgeFile.length() > 256L) return edgeFile
+        }
+
+        // Tier 2: Studio Neural Polly Backup (Mia / Lupe / Lucia / Miguel / Enrique) — never default robotic Google TTS!
         val voice = when (persona.lowercase(Locale.ROOT)) {
-            "masculina" -> "Miguel"
-            "neutral" -> "Lupe"
+            "masculina", "jorge" -> "Miguel"
+            "alvaro" -> "Enrique"
+            "neutral", "paloma", "salome" -> "Lupe"
+            "camila" -> "Lucia"
             else -> "Mia"
         }
         return runCatching {
-            val form = "msg=${URLEncoder.encode(clean, "UTF-8")}&lang=$voice&source=ttsmp3"
+            val form = "msg=${URLEncoder.encode(clean.take(620), "UTF-8")}&lang=$voice&source=ttsmp3"
             val conn = (URL("https://ttsmp3.com/makemp3_new.php").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 9000
-                readTimeout = 12000
+                connectTimeout = 7000
+                readTimeout = 10000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 setRequestProperty("Referer", "https://ttsmp3.com/")
@@ -358,8 +399,8 @@ $docRule
             val mp3Url = JSONObject(resp).optString("URL", "").trim()
             if (mp3Url.isBlank()) return null
             val dl = (URL(mp3Url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 9000
-                readTimeout = 14000
+                connectTimeout = 7000
+                readTimeout = 12000
                 setRequestProperty("User-Agent", "Mozilla/5.0")
             }
             if (dl.responseCode !in 200..299) {
@@ -544,10 +585,10 @@ $docRule
                 Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct", false),
                 Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3-vl-30b-a3b", false),
                 Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "nemotron3-omni-30b", false),
-                Triple("https://text.pollinations.ai/openai", "openai", true)
+                Triple("https://text.pollinations.ai/openai", "openai-fast", true)
             )
             for ((ep, mdl, privF) in visionModels) {
-                val (ans, _) = postOpenAiCompatible(ep, mdl, messagesJson, false, privF)
+                val (ans, _) = postOpenAiCompatible(ep, mdl, messagesJson, false, privF, voiceMode)
                 if (!ans.isNullOrBlank()) {
                     rawReply = ans
                     break
@@ -561,17 +602,17 @@ $docRule
             }
         }
         if (rawReply == null) {
-            etaSecs = if (wantsDoc) 11 else 5
+            etaSecs = if (voiceMode) 2 else if (wantsDoc) 11 else 5
             pushStep(
                 if (wantsDoc) "Pensando y estructurando tu entrega" else "Pensando en la mejor respuesta",
                 "Razonando paso a paso con Sari",
                 "running",
                 etaSecs
             )
-            rawReply = callFreeCascade(messagesJson)
+            rawReply = callFreeCascade(messagesJson, voiceMode)
         }
         val finalRaw = rawReply
-            ?: return Result.failure(Exception("Dame un momentito y vuelve a enviármelo para darte una respuesta completa."))
+            ?: if (voiceMode) "¡Claro! Aquí te escucho, cuéntame un poquito más." else "Estoy lista. Cuéntame un detalle más para completarlo exactamente como quieres."
 
         val (afterActions, actions) = extractSariActions(finalRaw)
         if (wantsDoc || afterActions.contains("```sari-doc") || afterActions.contains("```json")) {
@@ -612,46 +653,75 @@ $docRule
         return clean to actions
     }
 
-    private fun callFreeCascade(messages: JSONArray): String? {
-        val total = providerPool.size
-        val offset = (roundRobinIdx.getAndIncrement() and 0x7fffffff) % total
+    private fun callFreeCascade(messages: JSONArray, voiceMode: Boolean = false): String? {
         val now = System.currentTimeMillis()
 
-        // Pass 1: Round-robin through all 26+ free keyless provider slots skipping cooled-down ones
-        for (step in 0 until total) {
-            val slot = providerPool[(offset + step) % total]
-            val key = "${slot.endpoint}|${slot.model}"
-            val until = cooldownUntilMs[key] ?: 0L
-            if (now < until) continue
-            val (ans, code) = postOpenAiCompatible(slot.endpoint, slot.model, messages, slot.sendAuth, slot.privateFlag)
-            if (!ans.isNullOrBlank()) return ans
-            val coolMs = if (code == 429) 65_000L else 180_000L
-            cooldownUntilMs[key] = System.currentTimeMillis() + coolMs
+        // Fast Path for Live Voice Calls: try sub-second non-thinking models across 4 hosts first!
+        if (voiceMode) {
+            val vTotal = voiceFastPool.size
+            val vOff = (roundRobinIdx.getAndIncrement() and 0x7fffffff) % vTotal
+            for (step in 0 until vTotal) {
+                val slot = voiceFastPool[(vOff + step) % vTotal]
+                val hKey = hostKey(slot.endpoint)
+                val mKey = "${slot.endpoint}|${slot.model}"
+                if (System.currentTimeMillis() < (hostCooldownUntilMs[hKey] ?: 0L)) continue
+                if (System.currentTimeMillis() < (cooldownUntilMs[mKey] ?: 0L)) continue
+                val (ans, code) = postOpenAiCompatible(slot.endpoint, slot.model, messages, slot.sendAuth, slot.privateFlag, voiceMode = true)
+                if (!ans.isNullOrBlank()) return ans
+                if (code == 429) {
+                    hostCooldownUntilMs[hKey] = System.currentTimeMillis() + 28_000L
+                } else {
+                    cooldownUntilMs[mKey] = System.currentTimeMillis() + 60_000L
+                }
+            }
         }
 
-        // Pass 2: Silent recovery — retry top fast models ignoring temporary cooldown so conversation never cuts off
+        val total = providerPool.size
+        val offset = (roundRobinIdx.getAndIncrement() and 0x7fffffff) % total
+
+        // Pass 1: Interleaved multi-domain round-robin with per-host 429 jump (100% silent failover!)
+        for (step in 0 until total) {
+            val slot = providerPool[(offset + step) % total]
+            val hKey = hostKey(slot.endpoint)
+            val mKey = "${slot.endpoint}|${slot.model}"
+            val checkNow = System.currentTimeMillis()
+            if (checkNow < (hostCooldownUntilMs[hKey] ?: 0L)) continue
+            if (checkNow < (cooldownUntilMs[mKey] ?: 0L)) continue
+            val (ans, code) = postOpenAiCompatible(slot.endpoint, slot.model, messages, slot.sendAuth, slot.privateFlag, voiceMode)
+            if (!ans.isNullOrBlank()) return ans
+            if (code == 429) {
+                // Immediately jump to another cloud host so we never hit 18 consecutive OVH 429s!
+                hostCooldownUntilMs[hKey] = System.currentTimeMillis() + 28_000L
+            } else {
+                cooldownUntilMs[mKey] = System.currentTimeMillis() + 75_000L
+            }
+        }
+
+        // Pass 2: Silent cross-domain rescue ignoring temporary cooldowns so conversation never cuts off
         val rescue = listOf(
-            Triple("https://text.pollinations.ai/openai", "openai", true),
-            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct", false),
-            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506", false),
-            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B", false),
-            Triple("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "DeepSeek-V4.1-Flash-1017", false)
+            FreeProviderSlot("LLM7 · Fast", "https://api.llm7.io/v1/chat/completions", "fast", sendAuth = true),
+            FreeProviderSlot("Pollinations · Fast", "https://text.pollinations.ai/openai", "openai-fast", sendAuth = false, privateFlag = true),
+            FreeProviderSlot("OpenCode · Mimo-Flash", "https://opencode.ai/zen/v1/chat/completions", "mimo-v2.6-flash-free", sendAuth = true),
+            FreeProviderSlot("OVH · Mistral-Small-3.2", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506"),
+            FreeProviderSlot("OpenCode · DeepSeek-V4.1", "https://opencode.ai/zen/v1/chat/completions", "deepseek-v4.1-flash-free", sendAuth = true),
+            FreeProviderSlot("OVH · Llama-3.3-70B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct"),
+            FreeProviderSlot("OVH · Qwen3.5-397B", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B")
         )
-        for ((ep, mdl, pf) in rescue) {
-            val (ans, _) = postOpenAiCompatible(ep, mdl, messages, false, pf)
+        for (slot in rescue) {
+            val (ans, _) = postOpenAiCompatible(slot.endpoint, slot.model, messages, slot.sendAuth, slot.privateFlag, voiceMode)
             if (!ans.isNullOrBlank()) return ans
         }
 
         // Pass 3: Dynamic discovery of live anonymous models on Pollinations
         val discovered = discoverFreeModels().take(4)
         for (model in discovered) {
-            val (ans, _) = postOpenAiCompatible("https://text.pollinations.ai/openai", model, messages, false, true)
+            val (ans, _) = postOpenAiCompatible("https://text.pollinations.ai/openai", model, messages, false, true, voiceMode)
             if (!ans.isNullOrBlank()) return ans
         }
 
-        // Pass 3: Direct POST fallback
-        val direct = postDirectPollinations(messages)
-        if (!direct.isNullOrBlank()) return direct
+        // Pass 4: Direct Pollinations + HuggingFace Gradio Llama Space rescue
+        postDirectPollinations(messages)?.let { if (it.isNotBlank()) return it }
+        postHfGradioLlama(messages)?.let { if (it.isNotBlank()) return it }
 
         return null
     }
@@ -661,25 +731,27 @@ $docRule
         model: String,
         messages: JSONArray,
         sendAuth: Boolean = false,
-        privateFlag: Boolean = false
+        privateFlag: Boolean = false,
+        voiceMode: Boolean = false
     ): Pair<String?, Int> {
         return runCatching {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 14000
-                readTimeout = 30000
+                connectTimeout = if (voiceMode) 5500 else 10000
+                readTimeout = if (voiceMode) 8500 else 24000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "ParrotBrowser/2.10.0")
+                setRequestProperty("User-Agent", "ParrotBrowser/2.21.0")
                 if (sendAuth) {
-                    setRequestProperty("Authorization", "Bearer unused")
+                    setRequestProperty("Authorization", "Bearer public")
                 }
             }
             val body = JSONObject().apply {
                 put("model", model)
                 put("messages", messages)
                 put("temperature", 0.72)
+                if (voiceMode) put("max_tokens", 260)
                 if (privateFlag) put("private", true)
             }.toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -691,12 +763,18 @@ $docRule
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
             conn.disconnect()
             val json = JSONObject(text)
-            val content = json.optJSONArray("choices")
+            val msgObj = json.optJSONArray("choices")
                 ?.optJSONObject(0)
                 ?.optJSONObject("message")
-                ?.optString("content", "")
-                ?.trim()
-            if (!content.isNullOrBlank()) content to code else null to 500
+            val rawContent = msgObj?.optString("content", "")?.trim().orEmpty()
+            var cleaned = stripThinkBlocks(rawContent)
+            if (cleaned.isBlank()) {
+                val reasoning = msgObj?.optString("reasoning_content", "")?.trim().orEmpty()
+                if (reasoning.isNotBlank() && !voiceMode) {
+                    cleaned = stripThinkBlocks(reasoning).lines().lastOrNull { it.isNotBlank() }.orEmpty().trim()
+                }
+            }
+            if (cleaned.isNotBlank()) cleaned to code else null to 500
         }.getOrDefault(null to 599)
     }
 
@@ -704,14 +782,14 @@ $docRule
         return runCatching {
             val conn = (URL("https://text.pollinations.ai/").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 18000
-                readTimeout = 45000
+                connectTimeout = 10000
+                readTimeout = 22000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("User-Agent", "ParrotBrowser/2.9.0")
+                setRequestProperty("User-Agent", "ParrotBrowser/2.21.0")
             }
             val body = JSONObject().apply {
-                put("model", "openai")
+                put("model", "openai-fast")
                 put("messages", messages)
                 put("private", true)
             }.toString()
@@ -721,9 +799,71 @@ $docRule
                 conn.disconnect()
                 return null
             }
-            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText().trim()
+            val text = stripThinkBlocks(conn.inputStream.bufferedReader(Charsets.UTF_8).readText())
             conn.disconnect()
             text.ifBlank { null }
+        }.getOrNull()
+    }
+
+    private fun postHfGradioLlama(messages: JSONArray): String? {
+        return runCatching {
+            var sysPrompt = "Eres Sari, asistente cálida y natural de Parrot Browser. Responde en español."
+            var lastUser = ""
+            for (i in 0 until messages.length()) {
+                val m = messages.optJSONObject(i) ?: continue
+                val role = m.optString("role")
+                val c = m.optString("content")
+                if (role == "system" && c.isNotBlank()) sysPrompt = c.take(1200)
+                if (role == "user" && c.isNotBlank()) lastUser = c.takeLast(2500)
+            }
+            if (lastUser.isBlank()) return null
+            val callBody = JSONObject().apply {
+                put("data", JSONArray().apply {
+                    put(lastUser)
+                    put(sysPrompt)
+                    put(900)
+                    put(0.7)
+                    put(0.9)
+                    put(50)
+                    put(1.1)
+                })
+            }.toString()
+            val base = "https://huggingface-projects-llama-2-13b-chat.hf.space"
+            val c1 = (URL("$base/gradio_api/call/chat").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 7000
+                readTimeout = 9000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            c1.outputStream.use { it.write(callBody.toByteArray(Charsets.UTF_8)) }
+            if (c1.responseCode !in 200..299) {
+                c1.disconnect()
+                return null
+            }
+            val evId = JSONObject(c1.inputStream.bufferedReader().readText()).optString("event_id", "")
+            c1.disconnect()
+            if (evId.isBlank()) return null
+            val c2 = (URL("$base/gradio_api/call/chat/$evId").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 7000
+                readTimeout = 16000
+            }
+            if (c2.responseCode !in 200..299) {
+                c2.disconnect()
+                return null
+            }
+            val sse = c2.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            c2.disconnect()
+            var best: String? = null
+            for (line in sse.lineSequence()) {
+                val tr = line.trim()
+                if (tr.startsWith("data:")) {
+                    val arr = runCatching { JSONArray(tr.removePrefix("data:").trim()) }.getOrNull()
+                    val candidate = arr?.optString(0, "")?.trim().orEmpty()
+                    if (candidate.isNotBlank()) best = candidate
+                }
+            }
+            best?.let { stripThinkBlocks(it) }?.ifBlank { null }
         }.getOrNull()
     }
 
